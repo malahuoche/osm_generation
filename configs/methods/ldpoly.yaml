@@ -1,0 +1,15 @@
+# Author full width192 CEFM U-Net and pretrained full KL-f8.
+# Paper budget850; source-code warmup schedule (paper's epoch650 decay differs).
+vision:
+  policy: all
+train:
+  epochs: 850
+  batch_size: 4
+  lr: 0.00001
+  scale_lr: true
+  optimizer: adamw
+  weight_decay: 0.01
+  scheduler:
+    type: warmup
+    steps: 10000
+    start_factor: 0.000001

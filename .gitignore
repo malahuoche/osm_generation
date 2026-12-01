@@ -6,6 +6,8 @@ __pycache__/
 third_party/
 data/
 weights/
+pretrained/
+vendor/
 runs/
 *.pt
 *.ckpt

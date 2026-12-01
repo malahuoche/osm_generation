@@ -7,7 +7,7 @@ nearest-source-pixel adapter, not a replacement renderer or exact registration.
 """
 
 from pathlib import Path
-import ast, ctypes, hashlib, io, json, logging, math, os, sys, traceback
+import ast, ctypes, hashlib, io, logging, os, sys, traceback
 import xml.etree.ElementTree as ET
 import numpy as np
 from PIL import Image
@@ -24,6 +24,8 @@ STYLE = MIA.parent / "styles/mia.yml"
 MAP_MACHINE = Path(
     os.environ.get("MAP_MACHINE_REPO", "third_party/map-machine")
 ).resolve()
+if not MIA.is_file() or not STYLE.is_file() or not (MAP_MACHINE / "map_machine").is_dir():
+    raise FileNotFoundError("Native renderer sources are missing; run setup or set MIA_REPO and MAP_MACHINE_REPO")
 sys.path.insert(0, str(MAP_MACHINE))
 if os.environ.get("BEV_OSM_CAIRO_LIBRARY"):
     ctypes.CDLL(os.environ["BEV_OSM_CAIRO_LIBRARY"])
@@ -59,7 +61,8 @@ _nodes = [
         and any(isinstance(t, ast.Name) and t.id in _names for t in n.targets)
     )
 ]
-assert len(_nodes) == 3
+if len(_nodes) != 3:
+    raise RuntimeError("MIA renderer source no longer has the three expected native definitions")
 exec(compile(ast.Module(body=_nodes, type_ignores=[]), str(MIA), "exec"), globals())
 
 
@@ -113,16 +116,20 @@ def render_at_points(
     else:
         payload = Path(osm_xml).read_bytes()
     pts = np.asarray(points_latlon, dtype=np.float64)
-    assert pts.ndim >= 2 and pts.shape[-1] == 2 and np.isfinite(pts).all()
-    assert mpp > 0 and len(bbox_lbrt_lonlat) == 4
+    if pts.ndim < 2 or pts.shape[-1] != 2 or not np.isfinite(pts).all():
+        raise ValueError("points_latlon must be a finite array with last dimension [latitude,longitude]")
+    if mpp <= 0 or len(bbox_lbrt_lonlat) != 4:
+        raise ValueError("Expected positive metres/pixel and [left,bottom,right,top] bounds")
     bbox = BoundaryBox(*map(float, bbox_lbrt_lonlat))
-    assert bbox.left < bbox.right and bbox.bottom < bbox.top
+    if not (bbox.left < bbox.right and bbox.bottom < bbox.top):
+        raise ValueError("Invalid geographic bounds")
     osm = OSMData()
     osm.parse_osm(
         ET.fromstring(payload), parse_nodes=True, parse_relations=True, parse_ways=True
     )
     scheme = Scheme.from_file(STYLE)
-    assert scheme is not None
+    if scheme is None:
+        raise ValueError("Cannot load native MIA rendering style")
     configuration = MapConfiguration(scheme)
     heading = float(heading_degrees_east_of_north) % 360.0
     imgs, svg = draw_bev(bbox, osm, configuration, float(mpp), heading)
@@ -130,7 +137,8 @@ def render_at_points(
         raise RuntimeError(
             "Official MIA draw_bev failed; see logged original exception"
         )
-    assert len(imgs) == 9
+    if len(imgs) != 9:
+        raise RuntimeError("Native MIA rendering must return nine semantic layers")
     raw_alpha = np.stack([np.asarray(im)[..., -1] != 0 for im in imgs])
     # Exact native get_bev_from_bbox convention before optional maxpool (factor1).
     raw = raw_alpha.copy()

@@ -1,15 +1,26 @@
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
 [project]
 name = "bev-osm"
-version = "0.1.0"
-description = "MIA BEV-conditioned pixel and latent OSM raster generation"
-requires-python = ">=3.10"
-dependencies = ["torch>=2.5,<3", "numpy>=1.24,<3", "scipy>=1.10", "Pillow>=10", "PyYAML>=6"]
+version = "0.2.0"
+description = "Four full-framework camera-conditioned six-layer OSM mapping methods"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+  "torch==2.5.1", "torchvision==0.20.1", "numpy>=1.24,<2",
+  "scipy>=1.10,<2", "Pillow>=10", "PyYAML>=6", "omegaconf==2.3.0",
+  "einops>=0.7,<1", "torchmetrics>=1.4,<1.6", "matplotlib>=3.8,<4",
+  "opencv-python-headless>=4.8,<4.12", "tqdm>=4.66", "packaging>=23",
+]
+
 [project.optional-dependencies]
-mia = ["torchvision>=0.20", "omegaconf>=2.3", "torchmetrics>=1.4", "opencv-python-headless>=4.8", "einops>=0.7", "matplotlib>=3.8"]
-geo = ["pyproj>=3.6", "CairoSVG>=2.7", "pycairo>=1.25", "colour==0.1.5", "svgwrite>=1.4", "shapely>=2", "portolan==1.0.1"]
-orienternet = ["opencv-python-headless>=4.8", "lxml>=5", "tqdm>=4.66"]
+geo = ["pyproj>=3.6,<4", "CairoSVG>=2.7,<3", "pycairo>=1.25", "colour==0.1.5",
+       "svgwrite>=1.4,<2", "shapely>=2.0.3,<2.1", "portolan==1.0.1", "urllib3>=2"]
+nuscenes = ["nuscenes-devkit==1.2.0"]
+
+[project.scripts]
+osmgen = "bev_osm.cli:main"
+
 [tool.setuptools.packages.find]
 include = ["bev_osm*"]

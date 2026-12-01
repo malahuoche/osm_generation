@@ -3,7 +3,7 @@
 import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
-from bev_osm.raw_kitti import level_camera
+from bev_osm.datasets.calibration import level_camera
 
 
 class RawGeometry(unittest.TestCase):
@@ -26,7 +26,7 @@ class RawGeometry(unittest.TestCase):
             self.assertAlmostEqual(np.linalg.det(out), 1.0)
 
     def test_boreas_passive_rotation(self):
-        from bev_osm.raw_boreas import boreas_rotation
+        from bev_osm.datasets.calibration import boreas_rotation
 
         r, p, y = 0.2, -0.4, 1.1
         c, s = np.cos, np.sin

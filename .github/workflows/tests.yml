@@ -1,4 +1,4 @@
-name: CPU contracts
+name: Model and dataset contracts
 on: [push, pull_request]
 jobs:
   test:
@@ -8,13 +8,20 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -e '.[orienternet]'
+      - run: sudo apt-get update && sudo apt-get install -y libcairo2-dev pkg-config
+      - run: pip install torch==2.5.1 torchvision==0.20.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e '.[geo,nuscenes]'
       - uses: actions/checkout@v4
         with:
-          repository: facebookresearch/OrienterNet
-          ref: 0280b6e248046dc7d714801d7d0651a162fd5a63
-          path: third_party/OrienterNet
+          repository: MapItAnywhere/MapItAnywhere
+          ref: 6dbfaa569c7f384204a9c4c5b915414c1c87451f
+          path: third_party/MapItAnywhere
+      - uses: actions/checkout@v4
+        with:
+          repository: HeinzJiao/LDPoly
+          ref: 6f9d3419755704c12ee7de0f2c024cb083dd23f7
+          path: third_party/LDPoly
       - run: python -m unittest discover -s tests -v
         env:
-          ORIENTERNET_REPO: third_party/OrienterNet
+          MIA_REPO: third_party/MapItAnywhere
+      - run: python -m bev_osm --help

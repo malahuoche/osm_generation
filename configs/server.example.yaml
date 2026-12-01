@@ -1,0 +1,13 @@
+# Copy only the keys you need. Relative paths resolve from your shell directory.
+assets:
+  mia_repo: third_party/MapItAnywhere
+  mia_checkpoint: weights/mapper-excl-ood.ckpt
+  ldpoly_repo: third_party/LDPoly
+  kl_checkpoint: weights/kl-f8/model.ckpt
+  map_machine_repo: third_party/map-machine
+# Full model architecture stays unchanged when training budget is overridden.
+# train:
+#   batch_size: 1
+#   workers: 4
+# vision:
+#   policy: all  # frozen | official | all

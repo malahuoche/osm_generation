@@ -1,0 +1,22 @@
+# Complete paper-based DiffMap with full LDM-reference widths.
+# Exact author widths were not published; see docs/methods.md.
+vision:
+  policy: all
+train:
+  batch_size: 1
+  optimizer: adamw
+  weight_decay: 0.01
+  stages:
+    codec:
+      epochs: 30
+      lr: 0.000005
+      scheduler:
+        type: exponential
+        gamma: 0.95
+    generator:
+      epochs: 30
+      lr: 0.0002
+      scheduler:
+        type: multistep
+        fractions: [0.7, 0.9, 1.0]
+        gamma: 0.3333333333333333

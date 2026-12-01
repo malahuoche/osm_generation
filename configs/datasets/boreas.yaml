@@ -1,0 +1,4 @@
+dataset_protocol:
+  views: [camera]
+  grid: {height: 100, width: 100, resolution: 0.5, origin_row: 100, origin_col: 50, frame: front_camera}
+star_queries: 4

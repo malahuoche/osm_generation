@@ -98,43 +98,6 @@ def preprocess(image_rgb, camera_dict, roll_pitch):
     return {"image": image[None], "valid": valid[None], "camera": torch.stack([camera])}
 
 
-def read_array(path):
-    import numpy as np
-
-    value = np.load(path, allow_pickle=False)
-    if isinstance(value, np.lib.npyio.NpzFile):
-        with value as archive:
-            if len(archive.files) != 1:
-                raise ValueError(f"Expected one array in {path}")
-            return archive[archive.files[0]]
-    return value
-
-
-def load_gt(semantic_path, flood_path):
-    """Official front 50x50 m crop and six-channel selection; npz supported."""
-    import numpy as np
-
-    semantic = read_array(semantic_path)
-    flood = read_array(flood_path)
-    if (
-        semantic.ndim != 3
-        or semantic.shape[-1] < 8
-        or flood.shape != semantic.shape[:2]
-    ):
-        raise ValueError("Unexpected source label or flood-mask shape")
-    h, w = semantic.shape[:2]
-    cy, cx = h // 2, w // 2
-    if cy < 100 or cx < 50:
-        raise ValueError("Source GT is too small for the official crop")
-    selection = np.s_[cy - 100 : cy, cx - 50 : cx + 50]
-    labels = semantic[selection][..., GT_CHANNELS]
-    if not np.isin(labels, [0, 1]).all():
-        raise ValueError("GT must contain binary layers")
-    crop = flood[selection].astype(np.float32)
-    confidence = (crop - crop.min()) / (crop.max() - crop.min() + 1e-6)
-    return labels.astype(bool), confidence, crop
-
-
 def load_model(checkpoint, threads=4):
     import collections
     import typing

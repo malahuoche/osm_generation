@@ -1,0 +1,12 @@
+# Full author MIA, six native OSM layers; author fine-tuning optimizer.
+vision:
+  policy: official
+train:
+  epochs: 50
+  batch_size: 1
+  lr: 0.0001
+  optimizer: adam
+  weight_decay: 0.0
+  scheduler:
+    type: cosine
+    eta_min: 0.0000001

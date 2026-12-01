@@ -1,0 +1,20 @@
+# Original local two-stage star geometry FM + full MIA map decoder.
+vision:
+  policy: frozen
+star_mode: fm
+sampling_steps: 8
+star_queries: 4
+train:
+  batch_size: 5
+  optimizer: adamw
+  scheduler:
+    type: none
+  stages:
+    structure:
+      epochs: 50
+      lr: 0.0003
+      weight_decay: 0.0001
+    map:
+      epochs: 50
+      lr: 0.0003
+      weight_decay: 0.0001
