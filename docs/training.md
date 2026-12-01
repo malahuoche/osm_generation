@@ -9,7 +9,7 @@
 | `mia` | `map`：50轮 | 作者策略：前10个DINO块冻结，后2块及BEV投影可训练 |
 | `diffmap` | `codec`：30轮 → `generator`：30轮 | 生成阶段全部可训练 |
 | `ldpoly` | `map`：850轮；直接加载冻结的KL-f8 | 全部可训练 |
-| `star` | `structure`：50轮 → `map`：50轮 | 全部冻结 |
+| `star` | `structure`：50轮 → `map`：50轮 | 预训练MIA冻结；环视新增MLP先训练后冻结 |
 
 不传 `--stage` 就按上表依次运行。四种方法共享预处理产生的六层GT和划分；完整参数及论文适配边界见 [methods.md](methods.md)、[mia-star.md](mia-star.md)。DiffMap是依据公开论文机制的独立实现，未获得可核实的作者完整配置；不能称为原作者代码或论文精度复现。
 
@@ -74,7 +74,9 @@ python -m bev_osm evaluate --checkpoint weights/mia-original-kitti.pt \
   --data data/prepared/kitti --split val --out runs/val-mia-original --device cuda
 ```
 
-`export-mia`保持作者预训练参数；`train --method mia`从同一参数开始微调。nuScenes使用本项目的六视角静态融合适配。
+`export-mia`用于KITTI/Boreas原作者预训练对照。nuScenes默认采用DINO + HDMapNet式学习视角变换，新增MLP没有预训练权重，必须先运行 `train`，不能用 `export-mia` 导出为原版预训练模型。旧检查点未记录新frontend时仍按旧融合结构读取。
+
+nuScenes四个方法自动选择相同环视入口，无需额外开关。`vision.policy`控制预训练DINO部分；新增MLP始终训练，Star只在structure阶段训练它、map阶段冻结。旧nuScenes预处理结果须换新输出目录重新生成，避免沿用不完整范围的监督掩码。
 
 跨服务器评估可通过 `--config server.yaml` 重定位外部源码与预训练权重。原始图片绝对路径也必须可访问；重新预处理比沿用另一台机器的路径更直接。
 

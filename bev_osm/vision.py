@@ -1,11 +1,4 @@
-"""Official MIA visual features with calibrated, camera-only BEV fusion.
-
-MIA's DINOv2/scale classifier/polar projection are executed without a reduced
-substitute. nuScenes adds a declared task adapter: each camera's local BEV is
-inverse-warped into an ego-centred metric grid using static rig calibration,
-then averaged over geometric support. Ego pose/GPS and target maps are never
-model inputs. Camera exposure-time differences are not oracle-compensated.
-"""
+"""MIA DINO visual encoder: native front projection or learned surround fusion."""
 from __future__ import annotations
 
 from dataclasses import asdict, is_dataclass
@@ -118,13 +111,14 @@ class MIAVision(nn.Module):
 
 ``official`` retains the author's frozen patch embedding/first ten DINO blocks
 while training the final two blocks, projection and scale classifier. ``all``
-unfreezes the full visual backbone; ``frozen`` disables all visual gradients.
+unfreezes the full visual backbone; ``frozen`` disables pretrained visual
+gradients. New surround view MLPs remain trainable, except Star's map stage.
 The pretrained segmentation decoder is transferred to MIA/star by
 ``take_decoder`` or removed for generative methods with ``discard_decoder``.
 """
     channels = 128
 
-    def __init__(self, repo, checkpoint, trainable='official', threads=4):
+    def __init__(self, repo, checkpoint, trainable='official', threads=4, surround='mia_warp'):
         super().__init__()
         if trainable not in ('official', 'frozen', 'all'):
             raise ValueError('Visual training policy: official, frozen, or all')
@@ -143,11 +137,19 @@ The pretrained segmentation decoder is transferred to MIA/star by
         finally:
             if mps_state is not None:
                 torch.mps.set_rng_state(mps_state)
+        if surround not in ('mia_warp', 'hdmapnet_dino'):
+            raise ValueError('Unknown surround frontend')
+        self.surround_mode = surround
+        if surround == 'hdmapnet_dino':
+            from .surround import DinoSurround
+            self.surround = DinoSurround()
         self.policy = trainable
         if trainable == 'frozen':
             self.mapper.requires_grad_(False)
         elif trainable == 'all':
             self.mapper.requires_grad_(True)
+        if surround == 'hdmapnet_dino':
+            self.mapper.scale_classifier.requires_grad_(False)
         self._preprocess = mia_runtime.preprocess
 
     def take_decoder(self):
@@ -168,7 +170,7 @@ The pretrained segmentation decoder is transferred to MIA/star by
             self.mapper.eval()
         return self
 
-    def _view(self, view):
+    def _image_features(self, view):
         source = view['image']
         if isinstance(source, (str, Path)):
             with Image.open(source) as image:
@@ -180,7 +182,10 @@ The pretrained segmentation decoder is transferred to MIA/star by
         processed = self._preprocess(rgb, view['camera'], view.get('roll_pitch_degrees', [0., 0.]))
         device = next(self.mapper.parameters()).device
         processed = {k: v.to(device) for k, v in processed.items()}
-        image_features, camera = self.mapper.image_encoder(processed)
+        return self.mapper.image_encoder(processed)
+
+    def _view(self, view):
+        image_features, camera = self._image_features(view)
         scales = self.mapper.scale_classifier(image_features.moveaxis(1, -1))
         polar = self.mapper.projection_polar(image_features, scales, camera)
         bev, valid, _ = self.mapper.projection_bev(polar.float(), None, camera.float())
@@ -193,7 +198,16 @@ The pretrained segmentation decoder is transferred to MIA/star by
         for views in batch['views']:
             if len(views) != expected:
                 raise ValueError(f'Expected {expected} calibrated views, received {len(views)}')
-            with torch.set_grad_enabled(self.training and self.policy != 'frozen'):
+            if grid['frame'] == 'ego' and self.surround_mode == 'hdmapnet_dino':
+                from .surround import ordered_views
+                views = ordered_views(views)
+                with torch.set_grad_enabled(torch.is_grad_enabled() and self.training and self.policy != 'frozen'):
+                    features = [self._image_features(v)[0] for v in views]
+                # Frozen DINO does not freeze a newly initialized view transform.
+                fused, support = self.surround(features, [v['T_ego_camera'] for v in views], grid)
+                results.append(fused); supports.append(support)
+                continue
+            with torch.set_grad_enabled(torch.is_grad_enabled() and self.training and self.policy != 'frozen'):
                 pairs = [self._view(v) for v in views]
                 fused, support = fuse_camera_bevs([v[0] for v in pairs], [v[1] for v in pairs],
                     grid, [v.get('T_ego_camera') for v in views])

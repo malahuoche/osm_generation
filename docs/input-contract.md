@@ -25,14 +25,14 @@
 
 `camera.params` 为 MIA/COLMAP 约定的 `[fx,fy,cx+0.5,cy+0.5]`，其中 cx/cy 是数据集通常的像素中心约定；预处理已经处理，不能再次加0.5。`roll_pitch_degrees` 仅为静态安装/固定校正，不是逐帧真值姿态。
 
-nuScenes 必须提供六个 view，各含真实 `T_ego_camera` 4×4 矩阵，变换相机 RDF（右、下、前）到 ego FLU（前、左、上）。网格为200×200、原点行列100、frame为ego。原始位姿和 GPS 不放入 views。六视图位置、方向和顺序由预处理读取官方表，不手填猜测。
+nuScenes 必须提供六个 view，各含唯一的 `channel`（CAM_FRONT等官方六相机名）和真实 `T_ego_camera` 4×4 矩阵，变换相机 RDF（右、下、前）到 ego FLU（前、左、上）。网格为200×200、原点行列100、frame为ego。原始位姿和 GPS 不放入 views。六视图位置、方向和顺序由预处理读取官方表，不手填猜测。
 
 ## 推理路径
 
 `predict` 只产生 `id / views / grid` 批次，既不打开 GT 栅格，也不打开结构 metadata。共享视觉模块输出：
 
 - `bev`: B×128×H×W 原始图像 BEV 特征；
-- `support`: B×1×H×W 投影支持域。
+- `support`: B×1×H×W 模型有效域；单前视为MIA投影域，环视为学习式米制输出域，均不代表遮挡可见性。
 
 模型输出 `prob`: B×6×H×W，顺序 road、crossing、sidewalk、building、terrain、parking。每层独立概率，最终显示采用固定0.5阈值及原生类别覆盖顺序；保存的 NPZ 保留全部六层。模型不会因绘制颜色覆盖而丢掉重叠标签。
 
@@ -44,7 +44,7 @@ nuScenes 必须提供六个 view，各含真实 `T_ego_camera` 4×4 矩阵，变
 {"target": "targets/0000000.npz", "stars": "metadata/0000000.json"}
 ```
 
-NPZ 含六层 `target`、单层二值 `support`/`target_valid`，以及 DiffMap 的源实例和方向标签、LDPoly 顶点热图。Star 元数据为 `{ "stars": [...] }`，详情由预处理负责。不要手工用预测结果充当标签。模型训练实际监督域为标签有效域与视觉投影支持域的交集。
+NPZ 含六层 `target`、单层二值 `support`/`target_valid`，以及 DiffMap 的源实例和方向标签、LDPoly 顶点热图。Star 元数据为 `{ "stars": [...] }`，详情由预处理负责。不要手工用预测结果充当标签。模型训练实际监督域为标签有效域与模型有效域的交集。nuScenes新数据需标记 `support_policy: full_ego_roi`，整个方形参与监督；NPZ另存 `projection_support` 为旧相机几何范围诊断，不送入模型，也不充当可见性真值。
 
 `evaluate` 在输出预测后才用这些字段算分；目标不会经过 `visual_inputs()` 的白名单。测试覆盖禁止读取 GT 的推理模式、源地理信息隔离、标签形状和 split 重叠。
 

@@ -73,7 +73,7 @@ class PreparedDataset(Dataset):
         row = self.rows[index]
         # Whitelist visual inputs: do not forward gt_metadata, world poses,
         # location, timestamps used for GT alignment, or target paths to model.
-        views = [{k: v[k] for k in ('image', 'camera', 'roll_pitch_degrees', 'T_ego_camera')
+        views = [{k: v[k] for k in ('image', 'camera', 'roll_pitch_degrees', 'T_ego_camera', 'channel')
                   if k in v} for v in row['views']]
         item = {'id': row['id'], 'views': views, 'grid': row['grid']}
         if not self.labels:

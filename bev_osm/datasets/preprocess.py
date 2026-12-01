@@ -184,7 +184,10 @@ def preprocess(dataset, raw_root, out, split_file=None, osm=None, **kwargs):
         source = sources[row["region"]]
         rendered = native.render_at_points(source, bbox, row["_heading"], points, mpp=grid["resolution"])
         target = rendered["layers"][NATIVE_CHANNELS].astype(bool)
-        support = projection_support(row["views"], grid)
+        projection = projection_support(row["views"], grid)
+        # Surround labels cover the learned rectangular output domain. The old
+        # camera range mask is retained separately and is not visibility GT.
+        support = np.ones_like(projection) if dataset == "nuscenes" else projection
         if target.shape != (6, grid["height"], grid["width"]) or not support.any():
             raise ValueError("Invalid native raster shape or empty calibrated camera support")
         extras, metadata = extract(native, source, bbox, row["_heading"], points, rendered,
@@ -193,7 +196,7 @@ def preprocess(dataset, raw_root, out, split_file=None, osm=None, **kwargs):
         if len(metadata["stars"]) > capacity:
             raise ValueError(f"{row['id']}: {len(metadata['stars'])} actual source junctions exceed max_stars={capacity}; raise query capacity, never silently truncate")
         target_path = out / "targets" / f"{index:07d}.npz"
-        np.savez_compressed(target_path, target=target, support=support, target_valid=support, **extras)
+        np.savez_compressed(target_path, target=target, support=support, target_valid=support, projection_support=projection, **extras)
         metadata_path = out / "metadata" / f"{index:07d}.json"
         metadata.update(id=row["id"], offline_geographic_transform=geo, raw_audit=row["_audit"],
             heading_degrees=row["_heading"], render_bbox=bbox, renderer=rendered["metadata"],
@@ -204,7 +207,7 @@ def preprocess(dataset, raw_root, out, split_file=None, osm=None, **kwargs):
             osm_source=str(source), osm_sha256=source_hashes[row["region"]], target_sha256=digest(target_path))
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
         record = {key: value for key, value in row.items() if not key.startswith("_")}
-        record.update(target=str(target_path.relative_to(out)),
+        record.update(support_policy="full_ego_roi" if dataset == "nuscenes" else "mia_projection", target=str(target_path.relative_to(out)),
             structure_metadata=str(metadata_path.relative_to(out)), stars=str(metadata_path.relative_to(out)),
             target_sha256=digest(target_path), structure_metadata_sha256=digest(metadata_path), supervision="native_osm_weak_reference",
             strict_region_holdout=bool(kwargs.get("strict_region_holdout", False)))
@@ -220,7 +223,7 @@ def preprocess(dataset, raw_root, out, split_file=None, osm=None, **kwargs):
         split_scope="explicit scene/sequence split; geographic separation not implied",
         split_protocol=protocol,
         input_policy="RGB + static intrinsics/extrinsics only; OSM and global pose are training/label construction only",
-        support_policy="static horizontal camera projection/range; not occlusion or proof of observation",
+        support_policy="nuScenes: full ego ROI; front: MIA range mask. projection_support is geometric only, not visibility",
         ground_truth_caveat="OSM incompleteness, acquisition-date mismatch, native style widths and georeference error remain",
         preprocessing_sources_sha256={p.name: digest(p) for p in Path(__file__).parent.glob("*.py")},
         osm_sources={region: dict(path=str(path), sha256=digest(path)) for region, path in sources.items()},

@@ -2,6 +2,8 @@
 
 输入相机图像与静态标定，生成六层OSM栅格。KITTI/Boreas使用单前视图，nuScenes使用六相机；OSM和数据集位姿只用于离线生成GT，推理不输入地图或LiDAR。
 
+图像编码统一使用MIA的DINOv2。nuScenes采用HDMapNet式可学习视角变换与环视max融合，输出前后左右各50m（200×200）；KITTI/Boreas保留MIA单前视投影。环视新增模块需要训练，详见[环视适配](docs/surround.md)。
+
 ## 1. 安装
 
 在已有PyTorch/torchvision的环境、仓库根目录执行：
@@ -50,7 +52,7 @@ python -m bev_osm train --method mia --dataset kitti \
 
 | method | 模型 |
 |---|---|
-| `mia` | 官方MIA mapper微调 |
+| `mia` | MIA decoder微调；单前视保留官方mapper |
 | `diffmap` | 地图VQ + BEV条件双分支扩散 |
 | `ldpoly` | 作者CEFM网络 + mask/vertex双潜变量扩散 |
 | `star` | 路口星形FM + MIA地图解码器 |

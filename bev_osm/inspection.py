@@ -216,6 +216,9 @@ def _legend(fig):
 def _official_grid_check(model=None):
     if model is None:
         return None
+    if getattr(model, 'surround_mode', 'mia_warp') == 'hdmapnet_dino':
+        return {'source':'HDMapNet-style learned metric view transform; native MIA polar grid is bypassed',
+                'output_resolution_m':.5,'output_extent_m':100}
     from .datasets.geometry import FRONT_GRID
     actual=model.mapper.projection_bev.grid_xz.detach().cpu().numpy()[:,:-1]
     return {'max_grid_coordinate_error_m':float(abs(actual-grid_xy(FRONT_GRID)).max()),
@@ -257,10 +260,12 @@ def inspect_dataset(manifest,out,split=None,limit=3,*,with_features=False,config
         from .config import load_config
         from .engine import choose_device
         cfg=config if isinstance(config,dict) else load_config('mia',rows[0]['dataset'],config)
-        model=MIAVision(cfg['assets']['mia_repo'],cfg['assets']['mia_checkpoint'],trainable='frozen',threads=int(cfg['train']['threads']))
+        model=MIAVision(cfg['assets']['mia_repo'],cfg['assets']['mia_checkpoint'],trainable='frozen',threads=int(cfg['train']['threads']), surround=cfg['vision'].get('surround','mia_warp'))
         model.discard_decoder();model.to(choose_device(device)).eval()
+    learned = model is not None and model.surround_mode == 'hdmapnet_dino'
     report={'manifest':str(manifest),'manifest_sha256':sha256(manifest),'dataset':rows[0]['dataset'],
-            'with_features':with_features,'camera_height_m_assumption':camera_height_m,'ground_z_ego_assumption':ground_z_ego,
+            'with_features':with_features,'frontend':model.surround_mode if model is not None else None,
+            'view_transform_trained':False if learned else None,'camera_height_m_assumption':camera_height_m,'ground_z_ego_assumption':ground_z_ego,
             'scope':'Reading and projection diagnostics, not model performance or surveyed OSM alignment',
             'official_grid_check':_official_grid_check(model),
             'feature_extractor_provenance':model.provenance if model is not None else None,'records':[]}
@@ -269,7 +274,8 @@ def inspect_dataset(manifest,out,split=None,limit=3,*,with_features=False,config
           f'<h1>{html.escape(rows[0]["dataset"])}：实际输入、OSM栅格与投影检查</h1>',
           '<p class="note">真实RGB和磁盘中的原生六层OSM标签；没有生成示意地图。蓝箭头表示地图前方，原点位置明确标出。白色是没有任何已标注类别，不等于空地；深色是当前展示支持域外。六层独立保存，合成颜色按固定顺序覆盖。</p>',
           '<p>角域检查只使用相机内参和静态安装校正；黄色线是静态校正参考水平线，不是从图片测得的地平线。没有可靠相机离地高度时，单靠这条线无法确定米制地面落点。未使用逐帧GT姿态补偿。</p>']
-    if with_features:page.append('<p>“MIA feature PCA”来自完整官方MIA网络的真实BEV特征。颜色只显示潜在特征差别，不是RGB俯视图或语义类别；不同样例的PCA颜色不具备固定语义。“Actual MIA support”是作者投影层返回的有效域，不是遮挡可见性。</p>')
+    if learned:page.append('<p><b>HDMapNet-DINO：DINO使用MIA预训练权重，视角MLP尚未训练。本图仅检查计算域和接口，不能证明地图精度。完整方形不等于全部可观测。</b></p>')
+    if with_features and not learned:page.append('<p>“MIA feature PCA”来自完整官方MIA网络的真实BEV特征。颜色只显示潜在特征差别，不是RGB俯视图或语义类别；不同样例的PCA颜色不具备固定语义。“Actual MIA support”是作者投影层返回的有效域，不是遮挡可见性。</p>')
     for number,row in enumerate(rows):
         from .data_audit import validate_visual_record
         validate_visual_record(row)
@@ -294,12 +300,12 @@ def inspect_dataset(manifest,out,split=None,limit=3,*,with_features=False,config
         actual_support=features=None
         if model is not None:
             import torch
-            cleanviews=[{key:v[key] for key in ('image','camera','roll_pitch_degrees','T_ego_camera') if key in v} for v in row['views']]
+            cleanviews=[{key:v[key] for key in ('image','camera','roll_pitch_degrees','T_ego_camera','channel') if key in v} for v in row['views']]
             with torch.no_grad():condition=model({'views':[cleanviews],'grid':grid})
             features=condition['bev'][0].detach().cpu().numpy();actual_support=condition['support'][0,0].detach().cpu().numpy().astype(bool)
             if not np.isfinite(features).all():raise FloatingPointError('Nonfinite official MIA features')
             np.savez_compressed(folder/'actual-mia-features.npz',bev=features,support=actual_support)
-            details['actual_mia']={'feature_shape':list(features.shape),'support_cells':int(actual_support.sum()),
+            details['actual_frontend' if learned else 'actual_mia']={'feature_shape':list(features.shape),'support_cells':int(actual_support.sum()),
                 'metadata_excludes_author_cells':int((actual_support&~support).sum()),
                 'metadata_extra_cells':int((support&~actual_support).sum())}
         ncols=3 if with_features else 2
@@ -310,8 +316,8 @@ def inspect_dataset(manifest,out,split=None,limit=3,*,with_features=False,config
         _draw_directions(axes[3],row['views'][front],rgb[front]);axes[3].set_title('Static angular-ray check; no ground distance assumed',fontsize=10)
         if with_features:
             support_image=np.broadcast_to(DARK,(*actual_support.shape,3)).copy();support_image[actual_support]=[65,172,116]
-            _map_axis(axes[4],support_image,grid,'Actual MIA support (green); not visibility')
-            _map_axis(axes[5],feature_pca(features,actual_support),grid,'Actual MIA feature PCA (not semantic / RGB)')
+            _map_axis(axes[4],support_image,grid,'Learned output domain; NOT visibility' if learned else 'Actual MIA support (green); not visibility')
+            _map_axis(axes[5],feature_pca(features,actual_support),grid,'Untrained view transform PCA; NOT semantics' if learned else 'Actual MIA feature PCA (not semantic / RGB)')
         fig.suptitle(row['dataset']+' | '+row['id']+'\n'+f'{grid["resolution"]:g} m/cell; forward up; labels are OSM weak references',fontsize=11)
         _legend(fig);fig.tight_layout(rect=(0,.07,1,.94));fig.savefig(folder/'main.png',dpi=150);plt.close(fig)
         blank=np.full((grid['height'],grid['width'],3),240,np.uint8)

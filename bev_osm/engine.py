@@ -17,6 +17,12 @@ def split_protocol(manifest):
     return json.loads(path.read_text()) if path.is_file() else {'provenance': 'legacy/custom manifest; no published protocol recorded'}
 
 
+def validate_frontend_data(config, dataset):
+    if config['vision'].get('surround') == 'hdmapnet_dino' and dataset.labels:
+        if any(row.get('support_policy') != 'full_ego_roi' for row in dataset.rows):
+            raise ValueError('HDMapNet-DINO requires full_ego_roi labels; rerun preprocess into a new output directory')
+
+
 def seed_everything(seed):
     random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
     if torch.cuda.is_available():
@@ -65,7 +71,8 @@ class Pipeline(nn.Module):
             from .vision import MIAVision
             assets = self.config['assets']
             self.vision = MIAVision(assets['mia_repo'], assets['mia_checkpoint'],
-                trainable=self.config['vision']['policy'], threads=self.config['train']['threads'])
+                trainable=self.config['vision']['policy'], threads=self.config['train']['threads'],
+                surround=self.config['vision'].get('surround', 'mia_warp'))
             if self.config['method'] in ('diffmap', 'ldpoly'):
                 self.vision.discard_decoder()
         return self.vision
@@ -196,6 +203,7 @@ def train(config, manifest, out, device='auto', stage='all', resume=False,
     torch.set_num_threads(config['train']['threads'])
     seed = int(config['train']['seed']); seed_everything(seed)
     dataset = PreparedDataset(manifest, 'train')
+    validate_frontend_data(config, dataset)
     if dataset.dataset != config['dataset']:
         raise ValueError('Dataset flag disagrees with manifest')
     config['grid'] = dataset.grid
@@ -243,6 +251,9 @@ def train(config, manifest, out, device='auto', stage='all', resume=False,
             pipeline.ensure_vision()
         pipeline.to(device)
         pipeline.method.set_stage(active)
+        if pipeline.vision is not None and hasattr(pipeline.vision, 'surround'):
+            # Star's map stage must see the same frontend as its frozen structure model.
+            pipeline.vision.surround.requires_grad_(config['method'] != 'star' or active == 'structure')
         if active != 'codec':
             fit_feature_stats(pipeline, dataset, device)
         train_cfg = dict(config['train'])
@@ -320,6 +331,7 @@ def evaluate(checkpoint, manifest, out, split='test', device='auto', steps=None,
     if assets_override:
         config['assets'].update(assets_override)
     dataset = PreparedDataset(manifest, split, labels=score)
+    validate_frontend_data(config, dataset)
     if dataset.grid != config['grid'] or dataset.dataset != config['dataset']:
         raise ValueError('Checkpoint grid/dataset mismatch')
     out = Path(out).resolve()
@@ -379,6 +391,8 @@ def evaluate(checkpoint, manifest, out, split='test', device='auto', steps=None,
 
 def export_mia(config, out):
     """Unmodified author mapper weights, no local fine-tuning or claimed training."""
+    if config['vision'].get('surround') == 'hdmapnet_dino':
+        raise ValueError('HDMapNet-DINO has a new view transform: train it first; export-mia cannot export untrained surround weights as pretrained')
     out = Path(out)
     if out.exists():
         raise FileExistsError(out)

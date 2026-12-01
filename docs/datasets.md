@@ -142,7 +142,7 @@ python -m bev_osm preprocess --dataset kitti \
 
 KITTI/Boreas为100×100、前50m/左右约25m，相机位于底部中央；nuScenes为200×200、四周约50m，自车位于中心。名义0.5m/格，前方朝上、右为+x。
 
-六层为 `road, crossing, sidewalk, building, terrain, parking`，可重叠；白色表示未标注，`support`仅表示投影覆盖，不证明无遮挡可见。
+六层为 `road, crossing, sidewalk, building, terrain, parking`，可重叠；白色表示未标注，`support`在单前视表示MIA投影覆盖，nuScenes为完整方形监督域；二者都不证明无遮挡可见。nuScenes旧数据需重新预处理到新目录，几何范围另存为 `projection_support`。
 
 预处理同时生成DiffMap的真实OSM对象实例/道路切线、LDPoly的栅格轮廓顶点、Star的源道路共享节点；歧义区域屏蔽，FOV裁切边缘不当作真实轮廓。详细接口见 [输入协议](input-contract.md) 和 [方法说明](methods.md)。
 
