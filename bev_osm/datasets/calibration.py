@@ -23,11 +23,46 @@ def calibration(path):
     return values
 
 
+def validate_transform(transform, name="calibration"):
+    """Reject malformed/nonrigid sensor matrices instead of silently projecting."""
+    transform = np.asarray(transform, dtype=float)
+    if transform.shape != (4, 4) or not np.isfinite(transform).all():
+        raise ValueError(f"{name}: expected a finite 4x4 transform")
+    if not np.allclose(transform[3], [0, 0, 0, 1], atol=1e-9, rtol=0):
+        raise ValueError(f"{name}: invalid homogeneous bottom row")
+    rotation = transform[:3, :3]
+    if not np.allclose(rotation.T @ rotation, np.eye(3), atol=2e-6, rtol=0) or not np.isclose(np.linalg.det(rotation), 1, atol=2e-6, rtol=0):
+        raise ValueError(f"{name}: rotation must be proper and orthonormal")
+    return transform
+
+
+def boreas_camera_geometry(calib_root):
+    """Rectified K and static camera RDF -> ego FLU, using calibration only.
+
+    Official pyboreas/odometry.py defines Applanix as right/forward/up.
+    This is not the raw IMU body's backwards/left/down frame.
+    """
+    root = Path(calib_root)
+    projection = np.loadtxt(root / "P_camera.txt")
+    if projection.shape == (4, 4):
+        if not np.allclose(projection[3], [0, 0, 0, 1], atol=1e-9, rtol=0):
+            raise ValueError("Boreas P_camera has invalid homogeneous bottom row")
+        projection = projection[:3]
+    if projection.shape != (3, 4) or not np.isfinite(projection).all() or not np.allclose(projection[:, 3], 0, atol=1e-8, rtol=0):
+        raise ValueError("Boreas P_camera must be a rectified central 3x4/4x4 projection")
+    camera_lidar = validate_transform(np.loadtxt(root / "T_camera_lidar.txt"), "T_camera_lidar")
+    applanix_lidar = validate_transform(np.loadtxt(root / "T_applanix_lidar.txt"), "T_applanix_lidar")
+    ego_applanix = np.eye(4)
+    ego_applanix[:3, :3] = [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]
+    ego_camera = ego_applanix @ applanix_lidar @ np.linalg.inv(camera_lidar)
+    return projection[:, :3], validate_transform(ego_camera, "T_ego_camera")
+
+
 def rigid(values):
     transform = np.eye(4)
     transform[:3, :3] = values["R"].reshape(3, 3)
     transform[:3, 3] = values["T"]
-    return transform
+    return validate_transform(transform)
 
 
 def camera_geometry(root, date):
@@ -43,7 +78,7 @@ def camera_geometry(root, date):
     transform = (shift @ rectification
         @ rigid(calibration(root / date / "calib_velo_to_cam.txt"))
         @ rigid(calibration(root / date / "calib_imu_to_velo.txt")))
-    return intrinsic, transform, values["S_rect_02"].astype(int)
+    return intrinsic, validate_transform(transform, "KITTI rectified camera2 from IMU"), values["S_rect_02"].astype(int)
 
 
 def level_camera(rotation):
@@ -55,6 +90,9 @@ def level_camera(rotation):
     rotation = np.asarray(rotation, float)
     if rotation.shape != (3, 3) or not np.isfinite(rotation).all():
         raise ValueError("Expected a finite 3x3 camera rotation")
+    homogeneous = np.eye(4)
+    homogeneous[:3, :3] = rotation
+    validate_transform(homogeneous, "camera rotation")
     forward = rotation[:, 2].copy()
     forward[2] = 0
     if np.linalg.norm(forward) < 1e-8:

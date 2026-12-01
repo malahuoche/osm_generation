@@ -33,6 +33,10 @@ class FullVQCodec(nn.Module):
         super().__init__()
         ops = load_operators(repo)
         self.classes, self.latent_channels = classes, latent_channels
+        # Published in DiffMap IV-A3: f8. All channel counts/codebook dimensions
+        # are instead explicit CompVis cin-ldm-vq-f8 reference choices; neither
+        # DiffMap v1 nor v2 source archive reports them. out_ch128/in_channels6
+        # are OSM feature/head adaptations, not the LDM reference's RGB output.
         config = dict(ch=128, out_ch=128, ch_mult=(1, 2, 2, 4),
             num_res_blocks=2, attn_resolutions=(32,), dropout=0.,
             resamp_with_conv=True, in_channels=classes, resolution=256,
@@ -44,7 +48,7 @@ class FullVQCodec(nn.Module):
         self.embedding = nn.Embedding(codebook_size, latent_channels)
         nn.init.uniform_(self.embedding.weight, -1 / codebook_size, 1 / codebook_size)
         self.semantic = nn.Conv2d(128, classes, 1)
-        self.commitment = .25
+        self.commitment = .25  # LDM/VQ reference default; DiffMap Eq.7 leaves beta unspecified.
 
     def encode(self, target, support):
         x = pad(target * support)
@@ -89,6 +93,11 @@ class FullDualUNet(nn.Module):
         super().__init__()
         ops = load_operators(repo)
         self.timestep_embedding = ops.timestep_embedding
+        # DiffMap text III-B2 says cross-attention in each U-Net layer; Fig.3's
+        # caption emphasizes the two decoders. We follow the text at all scales
+        # (encoder/middle included); exact placement is not an author config.
+        # The cited CompVis class-conditioned f8 config has only 3 U-Net levels;
+        # its width256 is retained and a fourth level added for DiffMap's f8.
         self.backbone = ops.LDMUNet(image_size=32,
             in_channels=latent_channels + bev_channels, out_channels=latent_channels,
             model_channels=256, num_res_blocks=2, attention_resolutions=(1, 2, 4, 8),
@@ -124,6 +133,9 @@ class FullDualUNet(nn.Module):
 class MapHeads(nn.Module):
     def __init__(self, semantic_head):
         super().__init__()
+        # III-B3 specifies MLP heads, but no widths/depth. Semantic is a pixelwise
+        # linear MLP; instance/direction each use a two-layer pixelwise MLP.
+        # 16 and37 come from HDMapNet train.py, not an explicit DiffMap config.
         # Same semantic head trained by the map autoencoder.
         self.semantic = deepcopy(semantic_head)
         self.instance = nn.Sequential(nn.Conv2d(128, 128, 1), nn.ReLU(), nn.Conv2d(128, 16, 1))

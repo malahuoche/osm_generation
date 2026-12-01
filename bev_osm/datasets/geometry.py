@@ -30,7 +30,17 @@ def digest(path):
 
 def grid_xy(grid):
     """MIA projection points, not half-cell shifted drawing coordinates."""
-    r, c = np.indices((grid["height"], grid["width"]))
+    required = ("height", "width", "resolution", "origin_row", "origin_col")
+    if any(key not in grid for key in required):
+        raise ValueError("Metric grid is missing size/resolution/origin fields")
+    values = np.asarray([grid[key] for key in required], dtype=float)
+    if not np.isfinite(values).all() or min(values[:3]) <= 0:
+        raise ValueError("Grid size/resolution must be positive and all coordinates finite")
+    if any(float(grid[key]) != int(grid[key]) for key in ("height", "width")):
+        raise ValueError("Grid dimensions must be integers")
+    if grid.get("frame") not in ("front_camera", "ego"):
+        raise ValueError("Grid must use front_camera or ego coordinates")
+    r, c = np.indices((int(grid["height"]), int(grid["width"])))
     return np.stack([(c - grid["origin_col"]) * grid["resolution"],
                      (grid["origin_row"] - r) * grid["resolution"]], -1)
 
@@ -39,6 +49,11 @@ def camera_dict(k, size):
     k = np.asarray(k, float)
     if k.shape != (3, 3) or not np.isfinite(k).all() or min(k[0, 0], k[1, 1]) <= 0:
         raise ValueError("Invalid rectified camera intrinsic matrix")
+    if not np.allclose(k[2], [0., 0., 1.], rtol=0, atol=1e-9) or not np.allclose(k[[0, 1], [1, 0]], 0, rtol=0, atol=1e-9):
+        raise ValueError("MIA PINHOLE requires a normalized zero-skew intrinsic matrix")
+    dimensions = np.asarray(size, dtype=float)
+    if dimensions.shape != (2,) or not np.isfinite(dimensions).all() or np.any(dimensions <= 0) or np.any(dimensions != np.floor(dimensions)):
+        raise ValueError("Image width/height must be positive integers")
     return dict(model="PINHOLE", width=int(size[0]), height=int(size[1]),
                 params=[float(k[0, 0]), float(k[1, 1]),
                         float(k[0, 2] + .5), float(k[1, 2] + .5)])
@@ -48,6 +63,9 @@ def quaternion_transform(rotation_wxyz, translation):
     q = np.asarray(rotation_wxyz, float)
     if q.shape != (4,) or not np.isclose(np.linalg.norm(q), 1, atol=1e-4):
         raise ValueError("Expected a unit nuScenes w,x,y,z quaternion")
+    translation = np.asarray(translation, float)
+    if translation.shape != (3,) or not np.isfinite(translation).all():
+        raise ValueError("Camera/ego translation must contain three finite metres")
     t = np.eye(4)
     t[:3, :3] = Rotation.from_quat(q[[1, 2, 3, 0]]).as_matrix()
     t[:3, 3] = translation

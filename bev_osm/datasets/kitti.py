@@ -19,6 +19,10 @@ def index(raw_root, assignments, *, frame_stride=1, max_frames=0, **unused):
         k, camera_imu, expected_size = camera_geometry(root, date)
         image_times = (sequence / "image_02/timestamps.txt").read_text().splitlines()
         pose_times = (sequence / "oxts/timestamps.txt").read_text().splitlines()
+        image_ns = np.asarray(image_times, dtype="datetime64[ns]")
+        pose_ns = np.asarray(pose_times, dtype="datetime64[ns]")
+        if np.isnat(image_ns).any() or np.isnat(pose_ns).any() or np.any(np.diff(image_ns) <= np.timedelta64(0, "ns")) or np.any(np.diff(pose_ns) <= np.timedelta64(0, "ns")):
+            raise ValueError(f"KITTI timestamps must be finite and strictly increasing: {scene}")
         static_rp = level_camera(camera_imu[:3, :3].T)[1].tolist()
         files = sorted((sequence / "image_02/data").glob("*.png"))[::frame_stride]
         if not files:
@@ -35,11 +39,14 @@ def index(raw_root, assignments, *, frame_stride=1, max_frames=0, **unused):
                 size = opened.size
             if size != tuple(expected_size):
                 raise ValueError(f"KITTI calibration/image dimensions differ: {image}")
-            dt = abs(np.datetime64(image_times[frame], "ns") -
-                     np.datetime64(pose_times[frame], "ns")) / np.timedelta64(1, "s")
+            if frame >= len(image_ns) or frame >= len(pose_ns):
+                raise ValueError(f"Missing KITTI timestamp for {scene}/{image.stem}")
+            dt = abs(image_ns[frame] - pose_ns[frame]) / np.timedelta64(1, "s")
             if dt > .05:
-                raise ValueError("KITTI RGB/OXTS mismatch exceeds 50ms")
+                raise ValueError(f"KITTI RGB/OXTS mismatch exceeds 50ms: {scene}/{image.stem} ({dt * 1000:.3f}ms)")
             lat, lon, alt, roll, pitch, yaw = packet[:6]
+            if abs(lat) > 90 or abs(lon) > 180:
+                raise ValueError(f"KITTI OXTS coordinates must be degrees: {pose}")
             rwimu = Rotation.from_euler("ZYX", [yaw, pitch, roll]).as_matrix()
             rwcam = rwimu @ camera_imu[:3, :3].T
             offset = -rwcam @ camera_imu[:3, 3]
@@ -59,5 +66,8 @@ def index(raw_root, assignments, *, frame_stride=1, max_frames=0, **unused):
                     calibration_sha256={name: digest(root / date / name) for name in
                         ["calib_cam_to_cam.txt", "calib_imu_to_velo.txt", "calib_velo_to_cam.txt"]},
                     no_lidar_measurements=True,
+                    sync_linear_motion_estimate_m=float(dt * np.linalg.norm(packet[[6, 7, 10]])),
+                    oxts_interpolated=bool(np.any(packet[-3:] < 0)),
+                    sync_policy="same synced frame id; reject >50ms; recorded host timestamps are not exact exposure alignment",
                     pose_role="OXTS supplies offline label placement only; input uses static mounting tilt")))
     return rows

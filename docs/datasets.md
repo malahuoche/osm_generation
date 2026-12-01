@@ -33,7 +33,7 @@ prepared/
   complete.json             # 完成标记和manifest/audit哈希
 ```
 
-`support` 是静态标定下相机水平视野及本地 MIA 50m 范围的覆盖，**不是遮挡感知的“确实看见”标记**。训练/评估还与实际 MIA 特征有效区取交集。完整六层 GT 先生成，再使用 support 限制监督；不把三角形视野裁切边缘当成建筑轮廓。
+`support` 是静态标定下相机水平视野及本地 MIA 50m 范围的覆盖，**不是遮挡感知的“确实看见”标记**。训练/评估还与实际 MIA 特征有效区取交集。完整六层 GT 先生成，再使用 support 限制监督；不把三角形视野裁切边缘当成建筑轮廓。新manifest记录target NPZ与结构metadata JSON的SHA256，`audit`会校验；旧manifest缺少结构哈希时报告缺失数量。
 
 ## KITTI
 
@@ -90,11 +90,15 @@ python -m bev_osm preprocess --dataset kitti \
   boreas-2020-11-26-13-58/
     camera/<整数微秒时间戳>.png
     calib/P_camera.txt
+    calib/T_camera_lidar.txt
+    calib/T_applanix_lidar.txt
     applanix/camera_poses.csv
     applanix/gps_post_process.csv
   boreas-其他序列/
     camera/...
     calib/P_camera.txt
+    calib/T_camera_lidar.txt
+    calib/T_applanix_lidar.txt
     applanix/camera_poses.csv
     applanix/gps_post_process.csv
 ```
@@ -117,13 +121,17 @@ python -m bev_osm preprocess --dataset boreas \
 ```bash
 aws s3 cp s3://boreas/boreas-2020-11-26-13-58/applanix/gps_post_process.csv \
   /data/boreas/boreas-2020-11-26-13-58/applanix/gps_post_process.csv --no-sign-request
+aws s3 cp s3://boreas/boreas-2020-11-26-13-58/calib/ \
+  /data/boreas/boreas-2020-11-26-13-58/calib/ --recursive --no-sign-request
 ```
 
-当前适配器没有在缺少静态安装倾角时用轨迹姿态代替模型输入，Boreas 图像校正倾角设为0。轨迹姿态只用于 GT 朝向。地图的绝对高度采用0参考基准；这沿用已核验的 Boreas 地图适配，而非宣称测得海拔。
+相机静态安装方向由 `T_applanix_lidar @ inverse(T_camera_lidar)` 求得，再将官方Applanix的right/forward/up轴转换为统一forward/left/up；从真实静态旋转计算MIA图像校正倾角。两份外参都必须有，缺少时直接报错，不用单位外参或0倾角占位。文件名的lidar仅表示标定参考坐标系，模型不读取点云。逐帧轨迹姿态只用于GT；地图绝对高度仍采用0参考基准，并非测得海拔。
+
+**旧Boreas prepared目录需要重新预处理**，才能替换旧版本记录的0倾角/单位外参。仅更新训练代码不会自动修改旧manifest。详细标定链与200帧核查见[相机投影审计](sensor-validation.md)。
 
 ## nuScenes 六相机
 
-从 [nuScenes 官方下载入口](https://www.nuscenes.org/nuscenes#download) 取得对应版本的 camera samples 与 metadata。只读下面文件；无需 LiDAR/radar samples、sweeps、3D检测框或原生地图掩码：
+从 [nuScenes 官方下载入口](https://www.nuscenes.org/nuscenes#download) 取得对应版本的 camera samples 与 metadata。[官方教程](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/tutorials/nuscenes_tutorial.ipynb) 还给出可公开读取的 [mini 归档](https://www.nuscenes.org/data/v1.0-mini.tgz)。归档包含多种传感器，不等于本任务需要它们；预处理只读下面文件，无需 LiDAR/radar samples、sweeps、3D检测框或原生地图掩码：
 
 ```text
 /data/nuscenes/
@@ -143,9 +151,11 @@ aws s3 cp s3://boreas/boreas-2020-11-26-13-58/applanix/gps_post_process.csv \
     ego_pose.json
 ```
 
-官方表定义见 [nuScenes schema](https://github.com/nutonomy/nuscenes-devkit/blob/master/docs/schema_nuscenes.md)。按 sample 的六个 `is_key_frame` camera records 组样本，缺任一相机即报错。四元数按官方 `w,x,y,z`，外参是 camera→ego；图片内参来自 calibrated_sensor，尺寸与 sample_data 检查一致。
+官方表定义见 [nuScenes schema](https://github.com/nutonomy/nuscenes-devkit/blob/master/docs/schema_nuscenes.md)。按 sample 的六个 `is_key_frame` camera records 组样本，缺任一相机或重复相机即报错。四元数按官方 `w,x,y,z`，外参是 camera→ego；图片内参来自 calibrated_sensor，尺寸与 sample_data 检查一致。JSON 重复token、断开的表引用、错误相机目录、未知version均拒绝。
 
-输入仅使用静态 calibrated_sensor 外参。每个视角先得到原生 MIA 相机局部 BEV，再映射到统一 ego 网格。**不使用全局 ego_pose 对六相机曝光时差做补偿**；最大相机时间差写入 audit。GT 使用 CAM_FRONT 曝光时刻的发布 ego_pose 摆放原点和朝向。数据集位姿定位来源与模型输入应分开说明。
+每个相机的链条是 `sample → sample_data → calibrated_sensor → sensor`，其曝光位姿另外通过 `sample_data.ego_pose_token → ego_pose` 获得。camera与其ego_pose时间戳必须精确一致；相机keyframe与sample的时间偏差超过100ms会报错，这个守卫阈值不是同步精度承诺。nuScenes microsecond时间戳按整数处理，不从JPEG文件名猜测配对。
+
+输入仅使用静态 calibrated_sensor 外参。每个视角先得到原生 MIA 相机局部 BEV，再映射到统一 ego 网格。静态安装倾角用于MIA重力校正，水平光轴决定相机局部BEV的旋转，水平杆臂决定平移。**不使用全局 ego_pose 对六相机曝光时差做补偿**；最大相机时间差及由发布位姿计算的移动量写入离线audit，不送入模型。GT 使用 CAM_FRONT 曝光时刻的发布 ego_pose 摆放原点和朝向。数据集位姿定位来源与模型输入应分开说明。
 
 ```bash
 python -m bev_osm preprocess --dataset nuscenes \
@@ -157,7 +167,7 @@ python -m bev_osm preprocess --dataset nuscenes \
 
 nuScenes→OSM 地理配准不是下载原生 HD map 就自动解决的问题。默认 `--georef-mode official_spherical` 使用 [官方 export_poses.py 的 derive_latlon](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/scripts/export_poses.py)：距离为 `hypot(x,y)` 米、方位由 x/y 决定、球半径6378137m。实现用数学等价的球面 AEQD 正逆投影，并处理零坐标及全部象限；不是把米坐标直接加到 Web Mercator 投影坐标。官方维护者在 [issue960](https://github.com/nutonomy/nuscenes-devkit/issues/960) 推荐了这条转换路线。
 
-这是上游球面近似，不能称为 WGS84 椭球下精确测绘。与 WGS84 测地距离比较，Boston/新加坡格距误差小于约0.7%，每帧 `geodesic_cell_size_m` 记录实际值；任何配置导致格距偏离名义值超过2%会停止，防止0.37m格距被标成0.5m。四个原点来自官方脚本；[开发者说明](https://github.com/nutonomy/nuscenes-devkit/issues/144) 仍明确地图与GPS不保证完美配准。它解决坐标/单位转换，并不能保证建筑和道路已精确对齐。
+这是上游球面近似，不能称为 WGS84 椭球下精确测绘。与 WGS84 测地距离比较，Boston/新加坡格距误差小于约0.7%，每帧 `geodesic_cell_size_m` 记录实际值；任何配置导致格距偏离名义值超过2%会停止，防止0.37m格距被标成0.5m。真实scene-0061样本两轴为0.499602/0.497056m，这个差异在native渲染之前已存在，来自官方球面桥接与椭球的差异，**不是MapMachine像素量化**。它不影响局部相机坐标/像素投影与SDK一致性的核验，但影响OSM地理配准，50m尺度可能累积约0.3m。四个原点来自官方脚本；[开发者说明](https://github.com/nutonomy/nuscenes-devkit/issues/144) 仍明确地图与GPS不保证完美配准，不能据此宣称测绘级GT。
 
 已测量地区配准参数可通过 `--georef-mode corrected --georef-file /data/osm/georef.json` 传入；JSON 为每个 location 的 `map_to_epsg3857` 2×3矩阵，将 nuScenes 全局地图 XY 转为 EPSG:3857 XY。这个矩阵可以包含尺度、旋转、平移；应在训练前用独立地理控制点确定，不应从测试图像与预测挑选最优偏移。未做真实地图对齐检查的 nuScenes 产物不能用于宣称几何精度。
 
@@ -198,4 +208,15 @@ python -m bev_osm evaluate --checkpoint runs/diffmap-kitti/last.pt \
 python -m unittest discover -s tests -p 'test_datasets.py' -v
 ```
 
-本地尚未发现可用的真实 nuScenes 六相机原始序列。本轮 nuScenes 验证是按官方表结构构造的六相机 fixture、投影数学测试；**真实 nuScenes 的地理配准、native GT图像对照和全流程仍待实际数据验证**。服务器 CUDA、大规模训练、全部道路/建筑类型也不在这两个单帧检查的结论范围内。
+nuScenes 现已追加真实官方 mini 验证：固定 `scene-0061/ca9a282c9e77460f8360f564131a8af5`，原始6张JPEG、13个JSON表和官方SDK初始化需要的4张小地图。流式读取官方归档570,163,200字节后停止；归档经过的404个LiDAR成员被跳过，**没有点云文件落盘或参与预处理/模型**。SDK地图仅用于独立核对，不作为本任务GT。
+
+专属15项检查全部通过，其中6项直接对照未修改的 `nuscenes-devkit==1.2.0`：外参最大差3.33e-16，全球→相机点坐标差2.4e-13m，像素投影差3.3e-10px；六相机BEV逆向采样也通过独立解析坐标检查。真实六路MIA视觉链运行得到有限的 `[1,128,200,200]` 特征，RGB-only输入字典只有 `id/views/grid`。该帧六相机实际曝光差42.579ms，对应发布位姿约0.323m移动；这部分未运动补偿，不能称为完全同步融合。
+
+原生六层GT和真实MIA覆盖已生成，但本次没有训练模型或评价生成精度。仅一个真实场景跑通，不能替代对全部场景、路线、天气和OSM配准的检查。独立测试和详细记录见 [nuScenes 验证记录](nuscenes-official-validation-20261201.md)。复查命令：
+
+```bash
+NUSCENES_TEST_ROOT=/data/nuscenes-mini \
+  python -m unittest discover -s tests -p 'test_nuscenes_official.py' -v
+```
+
+没有真实mini文件或官方SDK时，真实数据对照会明确显示skip，而不是假装用fixture完成实测。服务器CUDA、大规模训练、全部道路/建筑类型仍不在本次验证结论范围内。

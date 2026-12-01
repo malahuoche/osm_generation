@@ -23,6 +23,18 @@ MISSING = "Full pinned LDPoly source is required: run setup or set LDPOLY_REPO"
 
 
 class DDMContractTests(unittest.TestCase):
+    def test_published_training_numbers_are_not_overridden_by_default_batch(self):
+        from bev_osm.config import load_config
+        config = load_config("diffmap", "kitti")
+        codec, generator = (config["train"]["stages"][name] for name in ("codec", "generator"))
+        self.assertEqual(codec["batch_size"], 8)
+        self.assertEqual((codec["epochs"], generator["epochs"]), (30, 30))
+        self.assertEqual((codec["lr"], generator["lr"]), (5e-6, 2e-4))
+        self.assertEqual(codec["scheduler"]["gamma"], .95)
+        self.assertEqual(generator["scheduler"]["fractions"], [.7, .9, 1.])
+        self.assertAlmostEqual(generator["scheduler"]["gamma"], 1 / 3)
+        self.assertEqual(config["train"]["optimizer"], "adamw")
+
     def test_forward_endpoints_and_interior(self):
         clean = torch.tensor([[[[2., 3.]]]])
         noise = torch.tensor([[[[-1., 1.]]]])
@@ -65,6 +77,49 @@ class DDMContractTests(unittest.TestCase):
         self.assertTrue(torch.equal(padded[..., :100, :101], original))
         self.assertEqual(int(padded[..., 100:, :].sum()), 0)
         self.assertEqual(int(padded[..., :100, 101:].sum()), 0)
+
+    def test_vq_equation7_stop_gradients_and_straight_through(self):
+        from torch import nn
+        from bev_osm.methods.diffmap_architecture import FullVQCodec
+        # Test the real quantizer in isolation. This fixture creates no encoder
+        # or decoder and is not a smaller model used for experiments.
+        codec = FullVQCodec.__new__(FullVQCodec)
+        nn.Module.__init__(codec)
+        codec.latent_channels, codec.commitment = 2, .25
+        codec.embedding = nn.Embedding.from_pretrained(torch.tensor([[0., 0.], [4., 4.]]), freeze=False)
+        z = torch.tensor([[[[.2]], [[.4]]]], requires_grad=True)
+        quantized, vq, ids = codec.quantize(z)
+        self.assertEqual(ids.tolist(), [0])
+        self.assertTrue(torch.equal(quantized, torch.zeros_like(z)))
+        self.assertTrue(torch.allclose(vq, 1.25 * z.detach().square()))
+        quantized.sum().backward(retain_graph=True)
+        self.assertTrue(torch.equal(z.grad, torch.ones_like(z)))
+        self.assertIsNone(codec.embedding.weight.grad)
+        z.grad = None
+        vq.sum().backward()
+        self.assertTrue(torch.allclose(z.grad, .5 * z.detach()))
+        self.assertTrue(torch.allclose(codec.embedding.weight.grad,
+            torch.tensor([[-.4, -.8], [0., 0.]])))
+
+    def test_hdmapnet_instance_separation_matches_reference_formula(self):
+        from bev_osm.methods.diffmap_losses import instance_loss
+        embedding = torch.tensor([[[[0., 2.]]]], requires_grad=True)
+        ids = torch.tensor([[[1, 2]]])
+        variance, distance = instance_loss(embedding, ids, torch.ones_like(ids).bool())
+        # HDMapNet uses ordered pairs / (n*(n-1)) /2; at distance2, margin3,
+        # the loss is .5. This protects the frequently mistaken factor of2.
+        self.assertEqual(float(variance), 0.)
+        self.assertEqual(float(distance), .5)
+        distance.backward()
+        self.assertTrue(torch.allclose(embedding.grad, torch.tensor([[[[1., -1.]]]])))
+
+    def test_zero_sampling_steps_do_not_silently_use_default_twenty(self):
+        from torch import nn
+        from bev_osm.methods.diffmap import DiffMapMethod
+        method = DiffMapMethod.__new__(DiffMapMethod)
+        nn.Module.__init__(method)
+        with self.assertRaisesRegex(ValueError, "positive"):
+            method.predict(None, None, steps=0)
 
 
 @unittest.skipUnless(HAS_SOURCE, MISSING)

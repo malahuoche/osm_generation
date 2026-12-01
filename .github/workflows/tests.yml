@@ -21,6 +21,11 @@ jobs:
           repository: HeinzJiao/LDPoly
           ref: 6f9d3419755704c12ee7de0f2c024cb083dd23f7
           path: third_party/LDPoly
+      - uses: actions/checkout@v4
+        with:
+          repository: tonyzzzzzz/map-machine
+          ref: 2f072bba7acd6f75d7a51107fd82ba9f85cba3fc
+          path: third_party/map-machine
       - run: python -m unittest discover -s tests -v
         env:
           MIA_REPO: third_party/MapItAnywhere

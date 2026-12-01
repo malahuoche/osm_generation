@@ -129,6 +129,11 @@ def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
     rows = adapter.index(raw_root, assignments, **kwargs)
     if not rows:
         raise ValueError("No selected raw frames")
+    from ..data_audit import validate_visual_record
+    for row in rows:
+        # Validate actual decoding as well as the independent shared geometry
+        # contract before expensive raster generation can produce paired GT.
+        validate_visual_record(row, check_images=True)
     out.mkdir(parents=True, exist_ok=True)
     for name in ("targets", "metadata", "osm"):
         (out / name).mkdir(exist_ok=True)
@@ -197,7 +202,7 @@ def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
         record = {key: value for key, value in row.items() if not key.startswith("_")}
         record.update(target=str(target_path.relative_to(out)),
             structure_metadata=str(metadata_path.relative_to(out)), stars=str(metadata_path.relative_to(out)),
-            target_sha256=digest(target_path), supervision="native_osm_weak_reference",
+            target_sha256=digest(target_path), structure_metadata_sha256=digest(metadata_path), supervision="native_osm_weak_reference",
             strict_region_holdout=bool(kwargs.get("strict_region_holdout", False)))
         manifests.append(record)
         audits.append(dict(id=row["id"], split=row["split"], region=row["region"],

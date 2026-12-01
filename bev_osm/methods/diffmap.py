@@ -42,6 +42,8 @@ class DiffMap(nn.Module):
         self.requires_grad_(stage == "generator")
         self.codec.requires_grad_(stage == "codec")
         if stage == "generator":
+            # Stage-wise freezing and semantic-head weight transfer are explicit
+            # LDM-style choices: DiffMap publishes stages but not this policy.
             if not bool(self.heads_initialized):
                 self.map_heads.semantic.load_state_dict(self.codec.semantic.state_dict())
                 self.heads_initialized.fill_(True)
@@ -66,6 +68,9 @@ class DiffMap(nn.Module):
         target, support = self._targets(batch)
         if stage == "codec":
             logits, vq, _ = self.codec(target, support)
+            # Eq.7 does not specify the map reconstruction likelihood. Independent
+            # Bernoulli BCE is the six-overlapping-layer task likelihood; no GAN
+            # or LPIPS term is added since DiffMap does not report either.
             reconstruction = semantic_loss(logits, target, support, positive_weight=1.)
             weights = F.avg_pool2d(pad(support), 8, 8)
             quantization = weighted_mean(vq, weights)
@@ -87,6 +92,8 @@ class DiffMap(nn.Module):
         with torch.no_grad():
             clean = self.codec.encode(target, support)
         eps = torch.randn_like(clean)
+        # DDM reference Algorithm1 samples continuous t uniformly. DiffMap v2
+        # cites this method but leaves its own forward/time configuration absent.
         t = torch.rand(len(clean), device=clean.device, dtype=clean.dtype)
         noisy = q(clean, t, eps)
         pred = self.denoiser(noisy, t, bev)
@@ -97,6 +104,10 @@ class DiffMap(nn.Module):
         maps = self.map_heads(features, target.shape[-2:])
         map_loss, terms = map_supervision(maps, target, support, labels)
         baseline_loss, baseline_terms = map_supervision(self.baseline(bev), target, support, labels)
+        # Eq.8 explicitly weights the two MSEs equally. Map/head losses follow
+        # HDMapNet; equal weighting of the generated-map and direct-BEV losses
+        # is an explicit implementation choice because Eq.9 does not resolve
+        # their separate coefficients in author code.
         return {"loss": clean_loss + noise_loss + map_loss + baseline_loss,
             "clean_mse": clean_loss, "noise_mse": noise_loss,
             "baseline": baseline_loss, **terms,
@@ -107,7 +118,7 @@ class DiffMap(nn.Module):
     @torch.no_grad()
     def predict(self, batch, condition, steps=None, generator=None):
         # Deliberately do not inspect batch, including its target/extras.
-        steps = int(steps or 20)
+        steps = int(20 if steps is None else steps)
         if steps < 1:
             raise ValueError("steps must be positive")
         if not bool(self.codec_ready):
@@ -128,6 +139,8 @@ class DiffMap(nn.Module):
                 z = reverse(z, pred["clean"].to(z), pred["epsilon"].to(z), t, dt, innovation)
             maps = self.map_heads(self.codec.decode_features(z), (h, w))
             probabilities.append(maps["semantic"].sigmoid())
+        # IV-A4 states mean of3 results, but not logits vs probabilities. Keep
+        # this explicit probability-domain averaging (not claimed author detail).
         return {"prob": torch.stack(probabilities).mean(0),
             "baseline_prob": self.baseline(bev)["semantic"].sigmoid()}
 

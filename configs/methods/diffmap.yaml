@@ -1,19 +1,50 @@
-# Complete paper-based DiffMap with full LDM-reference widths.
-# Exact author widths were not published; see docs/methods.md.
+# DiffMap arXiv:2405.02008v2, NOT an author-released configuration.
+# Verified both v1/v2 LaTeX archives on 2026-12-01; neither contains model YAML,
+# a codebook/channel specification, nor an appendix supplying those values.
+# tanishqkancharla/diffmap is unrelated product-doc software, not this paper.
+# Evidence and unresolved choices: docs/methods.md, "逐项复现审计".
+#
+# PAPER-VERIFIED: VQ-f8; U-Net-f8; padding to multiples of 64; shared encoder
+# and two decoders; BEV concat + cross-attention; semantic/instance/direction;
+# two MSE terms; 20 denoising steps; mean of 3 independent samples.
+#
+# FULL REFERENCE CHOICES (implemented in diffmap_architecture.py, NOT author
+# parameters): codec ch128/[1,2,2,4]/2 residual blocks, codebook16384x4,
+# commitment0.25; U-Net ch256/[1,2,4,4]/2 residual blocks, head_channels32,
+# transformer_depth1, attention at all 4 scales; time embedding1000*t.
+# TASK CHOICES: six overlapping OSM channels, 128-channel MIA BEV, no LiDAR,
+# source-road/building instances and source-road tangent labels, support mask.
+# V2 cites DDM but omits its explicit transition: constant-drift DDM is chosen
+# from cited arXiv:2306.13720v3, not claimed as a recovered author schedule.
 vision:
+  # Joint visual-condition optimization follows the conditional-learning setup;
+  # MIA replaces the paper's camera backbone. Exact author freezing is unknown.
   policy: all
 train:
+  # Generator batch is NOT reported separately. This is a local memory budget;
+  # codec stage below explicitly restores the paper-reported batch size 8.
   batch_size: 1
+  # Both stages: AdamW is explicit in paper IV-A3.
   optimizer: adamw
+  # Author weight decay / Adam betas / epsilon are not published. .01 here and
+  # torch defaults betas=(.9,.999), eps=1e-8 are implementation choices.
   weight_decay: 0.01
+  # HDMapNet train.py reference default, NOT a verified DiffMap hyperparameter.
+  clip_grad: 5.0
   stages:
     codec:
+      # Paper IV-A3: 30 epochs, initial 5e-6, batch8, LambdaLR factor .95.
+      # Whether batch8 is global or per-GPU is not specified (paper uses8GPUs).
+      batch_size: 8
       epochs: 30
       lr: 0.000005
       scheduler:
+        # ExponentialLR is equivalent to lambda epoch: .95**epoch, stepped once
+        # per epoch here; original scheduler stepping frequency is unreported.
         type: exponential
         gamma: 0.95
     generator:
+      # Paper IV-A3: 30 epochs, initial 2e-4, milestones .7/.9/1.0, gamma1/3.
       epochs: 30
       lr: 0.0002
       scheduler:

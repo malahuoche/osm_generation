@@ -57,7 +57,7 @@ CUDA 版本应与服务器驱动能力匹配；其他官方构建见 [PyTorch �
 | `--dataset` | 必要原始文件 | 模型输入 | 默认 OSM 网格 |
 |---|---|---|---|
 | `kitti` | Raw synced+rectified 的 `image_02`、OXTS、三份标定和时间戳 | 单前视图 | 前方50m、左右各25m，100×100 |
-| `boreas` | `camera/`、`calib/P_camera.txt`、`camera_poses.csv`、本序列及参考序列 GPS CSV | 单前视图 | 前方50m、左右各25m，100×100 |
+| `boreas` | `camera/`、`calib/P_camera.txt`、`T_camera_lidar.txt`、`T_applanix_lidar.txt`、`camera_poses.csv`、本序列及参考序列 GPS CSV | 单前视图 | 前方50m、左右各25m，100×100 |
 | `nuscenes` | 六路 camera samples、对应版本 JSON metadata | 同一 sample 的六相机环视 | 自车四周各50m，200×200 |
 
 统一 **0.5m/格、前方朝上**，六层为道路、人行横道、人行道、建筑、植被/地形、停车场；六个独立二值层允许重叠。不要把原始 OSM 配成六选一类别图。
@@ -93,6 +93,10 @@ python -m bev_osm preprocess --dataset nuscenes \
 python -m bev_osm audit --data data/prepared/kitti
 ```
 
+`audit` 会实际解码每张相机图片，核对内参/图片尺寸、刚体外参、相机数量、六层标签、支持域，以及记录的 manifest/目标文件哈希。它不能证明 OSM 与道路实测位置完全一致。
+
+**Boreas 迁移提醒：** 旧版本的0倾角/单位外参 manifest 必须重新预处理；现要求上述两份静态外参文件，缺失时报错。文件名中的 lidar 只表示标定参考系，不读取点云。
+
 预处理完成目录包含 `manifest.jsonl`、`targets/`、`metadata/`、`audit.json`、`complete.json`。图片引用原始文件的绝对地址；移动到另一台服务器应在新路径重新预处理，或系统性迁移 manifest 路径，不能照搬旧机器路径。OSM 版本、渲染源码和输入哈希被记录。地图与拍摄时间差、OSM 缺失和官方道路渲染宽度使其仍是**弱监督参考**。
 
 ## 3. 训练：只切换 method、dataset 和 data
@@ -113,7 +117,7 @@ python -m bev_osm train --method star --dataset nuscenes \
 
 相同方法可换任一数据集。网格从预处理 manifest 读取，前视与环视自动适配，不需要改 Python。四种方法用同一测试划分比较时，将四条命令中的 `--dataset`/`--data` 设为一致。
 
-配置分成 `configs/methods/*.yaml` 与 `configs/datasets/*.yaml`。可用 `--epochs`、`--batch-size`、`--lr` 覆盖训练预算；不会因此换成小网络。`--epochs` 会覆盖两阶段方法的每一阶段。LDPoly 的 `lr` 默认是作者基础值，会乘图像 batch size；显式 CLI `--lr` 则为最终学习率，不再自动乘 batch，也不额外乘六类。
+配置分成 `configs/methods/*.yaml` 与 `configs/datasets/*.yaml`。可用 `--epochs`、`--batch-size`、`--lr` 覆盖训练预算；不会因此换成小网络。`--epochs`、`--batch-size` 会覆盖两阶段方法的每一阶段。DiffMap 未覆盖时遵循论文 VQ 阶段 batch=8；显式 `--batch-size 1` 则各阶段均为1。LDPoly 的 `lr` 默认是作者基础值，会乘图像 batch size；显式 CLI `--lr` 则为最终学习率，不再自动乘 batch，也不额外乘六类。
 
 两阶段默认自动依次训练，也可以分开运行：
 
@@ -173,7 +177,7 @@ python -m unittest discover -s tests -v
 
 完整源依赖已 setup 时检查原网络形状、采样公式、官方 MIA decoder 对齐、坐标与六视图融合、结构标签和 GT 输入隔离、断点恢复。未下载外部源码时，对应集成测试会明确 skip。
 
-本轮已实测真实 KITTI、Boreas 各一帧的完整预处理；真实 nuScenes 原始序列与服务器 CUDA/完整大规模训练尚未实测。独立数值/接口测试不等同于训练精度。详细记录见 [验证范围](docs/validation.md)。
+本轮核对了 KITTI 四序列132帧（131通过，1帧因时间差超限拒绝）、Boreas 200帧，以及官方 nuScenes mini 的真实六相机固定样本。三数据集均实际完成原生六层 OSM 预处理；nuScenes 的全元数据检查与一组真实六图检查分开报告。服务器 CUDA/完整大规模训练尚未实测。独立数值/接口测试不等同于训练精度。详细记录见 [验证范围](docs/validation.md) 和 [相机投影审计](docs/sensor-validation.md)。
 
 ```text
 bev_osm/

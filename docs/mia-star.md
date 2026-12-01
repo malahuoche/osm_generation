@@ -55,3 +55,5 @@
 另已用新预处理产生的真实 KITTI 配对样本，完成完整 MIA 网络一次 CPU 前向、反向和 Adam 更新：前10个冻结块未更新，第12个块和尺度分类头收到非零梯度；完整管线90,058,278个参数，其中18,711,846个可训练。六相机几何单元测试确认各视图的128通道特征都能从融合网格反传梯度。当前机器没有 CUDA，未将这些检查写成 CUDA 验证或真实六相机训练结果。
 
 来源：[MIA 官方代码与训练配置](https://github.com/MapItAnywhere/MapItAnywhere)、[Flow Matching](https://arxiv.org/abs/2210.02747)。源库许可、固定版本和权重来源见仓库第三方依赖说明。
+
+本轮还以官方nuScenes mini固定sample的六张真实JPEG运行完整MIA：得到 `1×128×200×200` 有限BEV、32964格有效支持。相机几何独立对照官方SDK；这验证六路实际输入接线，仍不是环视模型的训练精度。详见[nuScenes核查](nuscenes-official-validation-20261201.md)。

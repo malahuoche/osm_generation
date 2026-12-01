@@ -7,6 +7,10 @@ The network's ``clean`` argument predicts z_0, NOT the drift c=-z_0.
 
 This module implements DDM mathematics; it is not verified official DiffMap
 sampler code. All random samples are explicit inputs, so callers control RNG.
+DiffMap arXiv2405.02008v1 specifies DDIM; v2 cites DDM but comments out the old
+formula in its public root.tex (lines348-361), without adding an explicit DDM
+transition. Constant drift is the cited DDM paper's reference setting, not a
+recovered DiffMap author hyperparameter. Do not silently mix the two versions.
 Times are scalars or a vector of one value per batch element, never spatial
 maps. Unknown-domain masking, latent normalization and network losses belong
 to the caller and are deliberately absent from these transition equations.

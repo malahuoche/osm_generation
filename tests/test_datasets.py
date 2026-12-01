@@ -152,7 +152,7 @@ class NuScenesRawFixture(unittest.TestCase):
                 tables["sensor"].append(dict(token=f"sensor{i}", modality="camera", channel=channel))
                 tables["calibrated_sensor"].append(dict(token=f"calib{i}", sensor_token=f"sensor{i}",
                     rotation=quat, translation=[1, 0, 1.5], camera_intrinsic=[[3, 0, 2], [0, 3, 1.5], [0, 0, 1]]))
-                tables["ego_pose"].append(dict(token=f"pose{i}", rotation=[1, 0, 0, 0], translation=[100+i, 200, 0]))
+                tables["ego_pose"].append(dict(token=f"pose{i}", rotation=[1, 0, 0, 0], translation=[100+i, 200, 0], timestamp=1000000+i*1000))
                 filename = f"samples/{channel}/image.jpg"
                 (root / filename).parent.mkdir(parents=True)
                 Image.new("RGB", (4, 3)).save(root / filename)

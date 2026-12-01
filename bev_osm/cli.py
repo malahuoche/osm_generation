@@ -105,10 +105,9 @@ def main(argv=None):
             if value is not None:
                 config['train'][key]=value
                 if key == 'lr':config['train']['scale_lr']=False
-                if key in ('epochs','lr'):
-                    for stage_config in config['train'].get('stages',{}).values():
-                        stage_config[key]=value
-                        if key == 'lr':stage_config['scale_lr']=False
+                for stage_config in config['train'].get('stages',{}).values():
+                    stage_config[key]=value
+                    if key == 'lr':stage_config['scale_lr']=False
         print(train(config,manifest_path(args.data),args.out,args.device,args.stage,
                     args.resume,args.init,args.max_steps)); return
     if args.command in ('evaluate','predict'):
@@ -122,17 +121,8 @@ def main(argv=None):
         print(evaluate(args.checkpoint,manifest_path(args.data),args.out,args.split,args.device,
             args.steps,args.command=='evaluate',args.limit,overrides,args.allow_incomplete)); return
     if args.command == 'audit':
-        from .manifest import read_records, PreparedDataset
-        path=manifest_path(args.data); rows=list(read_records(path)); counts={}
-        for split in ('train','val','test'):
-            if not any(r['split']==split for r in rows):continue
-            data=PreparedDataset(path,split)
-            for i in range(len(data)):
-                item=data[i]
-                for view in item['views']:
-                    if not Path(view['image']).is_file():raise FileNotFoundError(view['image'])
-            counts[split]=len(data)
-        print(json.dumps({'status':'passed','counts':counts,'grid':rows[0]['grid']},indent=2))
+        from .data_audit import audit_prepared
+        print(json.dumps(audit_prepared(manifest_path(args.data)), indent=2))
 
 
 if __name__ == '__main__':
