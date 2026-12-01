@@ -93,10 +93,21 @@ def _validate_stars(stars):
 def audit_prepared(manifest):
     manifest = Path(manifest).resolve()
     completion = manifest.parent/'complete.json'
+    checked_osm_hashes = 0
     if completion.exists():
         recorded = json.loads(completion.read_text())
         if recorded.get('manifest_sha256') != sha256(manifest):
             raise ValueError('Manifest changed after preprocessing completed')
+        if 'audit_sha256' in recorded:
+            audit_file = manifest.parent/'audit.json'
+            if sha256(audit_file) != recorded['audit_sha256']:
+                raise ValueError('Audit provenance changed after preprocessing completed')
+    audit_file = manifest.parent/'audit.json'
+    if audit_file.is_file():
+        for source in json.loads(audit_file.read_text()).get('osm_sources',{}).values():
+            if sha256(source['path']) != source['sha256']:
+                raise ValueError('OSM snapshot changed after preprocessing completed')
+            checked_osm_hashes += 1
     rows = list(read_records(manifest))
     if any(row['dataset'] != rows[0]['dataset'] or row['grid'] != rows[0]['grid'] for row in rows):
         raise ValueError('A manifest must use one dataset and metric grid across all splits')
@@ -132,6 +143,7 @@ def audit_prepared(manifest):
     return {'status':'passed', 'counts':counts, 'grid':rows[0]['grid'],
             'checked_camera_images':checked_views, 'verified_target_hashes':checked_hashes,
             'verified_structure_metadata_hashes':checked_structure_hashes,
+            'verified_osm_source_hashes':checked_osm_hashes,
             'structure_hashes_missing':len(rows)-checked_structure_hashes,
             'checks':['scene split isolation','metric grid','camera count and unique channels',
                       'intrinsics and image dimensions','static proper rigid rotations',

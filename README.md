@@ -64,26 +64,22 @@ CUDA 版本应与服务器驱动能力匹配；其他官方构建见 [PyTorch �
 
 下载入口、**完整目录树、GPS/标定参数、坐标方向、OSM 来源与配准说明**见 [数据预处理说明](docs/datasets.md)。首次使用请先按其中目录放置数据，再执行下面对应命令。
 
-KITTI/Boreas 使用 scene/sequence 划分，先复制并编辑 `configs/splits/*.example.json`，只列出已下载的序列。示例仅说明格式，**不是经过地理隔离的 benchmark 划分**；相邻帧不能随机分到训练和测试。正式泛化实验还应按不重叠路段/区域分组。
+**原始数据下载好后，一条命令完成：检查标定 → 自动确定地图范围 → 下载并缓存OSM → 原生六层渲染 → 结构标签 → 完整审计。无需打开OSM网站、手动框区域或准备XML。** 渲染所需的两份固定版本源码缺失时也会自动下载；预处理不下载模型权重。三种数据集各一真实样本已跑通，并验证离线复用，见[一键流程实测](docs/automatic-osm-validation.md)。
+
+下面只需要替换原始数据目录和输出目录。KITTI/Boreas未提供划分文件时，自动发现含图片的序列并全部作为train；**不会凭相邻帧随机生成“测试集”**。nuScenes默认使用官方划分。
 
 ```bash
-python -m bev_osm preprocess --dataset kitti \
-  --raw-root /data/kitti --out data/prepared/kitti \
-  --splits configs/splits/kitti.example.json \
-  --osm /data/osm/karlsruhe.osm
+python -m bev_osm preprocess --dataset kitti --raw-root /data/kitti --out data/prepared/kitti
 
-python -m bev_osm preprocess --dataset boreas \
-  --raw-root /data/boreas --out data/prepared/boreas \
-  --splits configs/splits/boreas.example.json \
-  --osm /data/osm/boreas-area.osm \
-  --reference-gps /data/boreas/boreas-2020-11-26-13-58/applanix/gps_post_process.csv
+python -m bev_osm preprocess --dataset boreas --raw-root /data/boreas --out data/prepared/boreas
 
-python -m bev_osm preprocess --dataset nuscenes \
-  --raw-root /data/nuscenes --out data/prepared/nuscenes \
-  --version v1.0-trainval --splits official
+python -m bev_osm preprocess --dataset nuscenes --raw-root /data/nuscenes --version v1.0-trainval --out data/prepared/nuscenes
 ```
 
-- 不传 `--osm`，自动按路线区域获取 OSM 矢量快照并缓存；多城市/大数据建议预备完整区域 XML。`--osm-map regions.json` 接受 `{ "boston-seaport": "/data/osm/boston.osm", "singapore-onenorth": "/data/osm/onenorth.osm" }` 这样的 location/region→路径字典。不能同时传 `--osm` 和 `--osm-map`。
+- 不传 `--osm`，按轨迹涉及的空间块串行下载OSM，检查道路节点及建筑关系完整性、实际渲染区域覆盖，保存来源时间与SHA256。默认共享缓存为输出父目录的 `.osm-cache/`，可用 `--osm-cache /data/osm-cache` 指定。重复运行同一命令会校验并复用已完成结果；中断重跑复用有效地图缓存。
+- 正式训练/验证/测试划分：追加 `--splits splits.json`；示例在 `configs/splits/*.example.json`。示例只说明格式，不保证地理隔离。应按不重叠路段/区域划分。
+- 下载完成后可加 `--offline` 完全使用本地源码/地图缓存。缓存缺失会明确报错，不生成空白标签。预处理参数或原始数据改变时须使用新的 `--out`，不会覆盖另一份实验。
+- 已有区域XML也可用 `--osm /data/osm/region.osm`。多城市/大数据建议预备完整区域 XML。`--osm-map regions.json` 接受 `{ "boston-seaport": "/data/osm/boston.osm", "singapore-onenorth": "/data/osm/onenorth.osm" }` 这样的 location/region→路径字典。不能同时传 `--osm` 和 `--osm-map`。
 - nuScenes mini 使用 `--version v1.0-mini`。mini/trainval 的官方划分只有 train/val；独立 test 需下载 v1.0-test 再预处理。**验证集不冒充封存测试集。** 自定义划分同样可传 JSON。
 - `--frame-stride 5` 每序列每5帧取1帧。`--max-frames 1` 只作安装检查，会截断后续 split，不用于正式性能报告。
 - 原始位姿仅用于离线摆放 GT。nuScenes 使用官方球面坐标桥接并检查实际格距，仍需核验 OSM 与影像的配准；六相机只用静态外参融合，没有使用真实位姿补偿相机时差。
@@ -97,7 +93,7 @@ python -m bev_osm audit --data data/prepared/kitti
 
 **Boreas 迁移提醒：** 旧版本的0倾角/单位外参 manifest 必须重新预处理；现要求上述两份静态外参文件，缺失时报错。文件名中的 lidar 只表示标定参考系，不读取点云。
 
-预处理完成目录包含 `manifest.jsonl`、`targets/`、`metadata/`、`audit.json`、`complete.json`。图片引用原始文件的绝对地址；移动到另一台服务器应在新路径重新预处理，或系统性迁移 manifest 路径，不能照搬旧机器路径。OSM 版本、渲染源码和输入哈希被记录。地图与拍摄时间差、OSM 缺失和官方道路渲染宽度使其仍是**弱监督参考**。
+预处理完成目录包含 `manifest.jsonl`、`targets/`、`metadata/`、`osm/`、`request.json`、`splits.resolved.json`、`audit.json`、`validation.json`、`complete.json`。图片引用原始文件的绝对地址；移动到另一台服务器应在新路径重新预处理，或系统性迁移 manifest 路径，不能照搬旧机器路径。OSM 版本、渲染源码和输入哈希被记录。地图与拍摄时间差、OSM 缺失和官方道路渲染宽度使其仍是**弱监督参考**。
 
 ## 3. 训练：只切换 method、dataset 和 data
 

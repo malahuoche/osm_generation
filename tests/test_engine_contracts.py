@@ -160,12 +160,13 @@ class ConfigurationContracts(unittest.TestCase):
             region_map = Path(directory)/'regions.json'
             sources = {'boston-seaport': '/data/osm/boston.osm'}
             region_map.write_text(json.dumps(sources))
-            fake = types.ModuleType('bev_osm.datasets')
-            fake.preprocess = Mock(return_value=Path('test-double-manifest.jsonl'))
-            with patch.dict(sys.modules, {'bev_osm.datasets': fake}), patch.dict(os.environ):
+            with patch('bev_osm.datasets.preprocess.preprocess',return_value=Path('test-double-manifest.jsonl')) as prepare, \
+                 patch('bev_osm.datasets.auto_prepare.ensure_render_sources') as sources_setup, patch.dict(os.environ):
                 main(['preprocess', '--dataset', 'nuscenes', '--raw-root', '/data/raw',
                       '--out', '/not-created', '--osm-map', str(region_map)])
-            self.assertEqual(fake.preprocess.call_args.args[4], sources)
+            self.assertEqual(prepare.call_args.args[4], sources)
+            self.assertEqual(prepare.call_args.args[3], 'official')
+            sources_setup.assert_called_once()
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
             parser().parse_args(['preprocess', '--dataset', 'kitti', '--raw-root', 'raw',
                 '--out', 'out', '--osm', 'one.osm', '--osm-map', 'two.json'])

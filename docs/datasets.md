@@ -1,5 +1,7 @@
 # 原始数据 → 六层 OSM 训练数据
 
+完成依赖安装、把原始数据按下文目录放好后，OSM无需手工下载。最短命令是 `python -m bev_osm preprocess --dataset kitti --raw-root /data/kitti --out data/prepared/kitti`；Boreas将dataset与root改为boreas，nuScenes再指定 `--version v1.0-trainval`。
+
 四种方法共用同一条数据管线：**原始 RGB、静态相机标定 → 模型输入；数据集位姿、OSM 矢量 → 离线生成监督标签**。推理不读取 OSM、GPS 或全局位姿，也不读取 LiDAR/radar 测量。nuScenes 的发布位姿本身来自数据集定位系统；使用这些位姿摆放 GT 不等于把传感器测量送入模型。
 
 先安装项目依赖并执行：
@@ -171,15 +173,34 @@ nuScenes→OSM 地理配准不是下载原生 HD map 就自动解决的问题。
 
 已测量地区配准参数可通过 `--georef-mode corrected --georef-file /data/osm/georef.json` 传入；JSON 为每个 location 的 `map_to_epsg3857` 2×3矩阵，将 nuScenes 全局地图 XY 转为 EPSG:3857 XY。这个矩阵可以包含尺度、旋转、平移；应在训练前用独立地理控制点确定，不应从测试图像与预测挑选最优偏移。未做真实地图对齐检查的 nuScenes 产物不能用于宣称几何精度。
 
-## OSM 从哪里来
+## 自动下载OSM与一键预处理
 
-1. 已有 `.osm` XML：通过 `--osm` 指定。可以在 OpenStreetMap 网站导出覆盖路线及周围地图范围的矢量文件。PNG截图不能作为该参数。
-2. 不指定 `--osm`：按所选样本的地理范围自动下载 OSM XML 快照及完整 multipolygon 成员，写入输出目录。默认 Overpass；小区域可用 `--osm-provider osm-api`。网络限流/下载不完整会报错，不改用不同 GT。
-3. 多城市大数据应预先下载完整区域提取。CLI `--osm-map regions.json`（或 Python API 的 `osm` 字典）接受 `{region_or_location: XML路径}`，避免对整座城市或百万帧逐帧调用公共 API。`.osm.pbf` 需先用 osmium 等标准工具导出 XML；这里不把 PBF 当成XML读取。
+默认省略 `--osm`：程序从所选图片的离线轨迹及标定计算地图覆盖范围，包含实际渲染边距。先检查Cairo/PROJ和两份固定版本渲染源码，再向Overpass只读服务下载轨迹所需的空间块，复用相邻帧相同块；不把跨城市轨迹包成巨大的矩形，也不逐帧重复请求。
 
-逐个源 way 引用和 multipolygon 成员检查完整性。如果 XML 带 bounds，或下载来源有 bbox，目标格网超出提取区域会报错。没有 bounds 的外部 XML 只能验证拓扑引用完整，不能证明区域覆盖；metadata 明确记录是否核验覆盖范围。
+```bash
+python -m bev_osm preprocess --dataset kitti \
+  --raw-root /data/kitti --out data/prepared/kitti \
+  --osm-cache /data/osm-cache
+```
 
-渲染保留原 OSM 时间戳、源哈希、MIA/MapMachine样式源码哈希。当前 OSM 与 KITTI 2011/Boreas影像年份不同，因此仍是配对弱标签。不能把缺失建筑、类别稀疏、道路样式宽度误差全归因于模型。
+第一次联网，之后相同输入/参数重复运行会校验已完成数据并直接返回。下载或渲染中断后重新运行同一命令即可：已验证地图块保留，未完成的渲染重新执行。`--offline` 禁止任何下载，要求本地渲染源码和所需地图缓存完整。原数据、参数或预处理代码变化时要求新的输出目录，保护旧实验；不同输出目录仍可共享OSM缓存。
+
+KITTI/Boreas不传 `--splits` 时，只发现实际含前视PNG的序列，全部分到train；Boreas仅含参考GPS的目录不会被当作训练序列。解析结果写入 `splits.resolved.json`。要评估泛化，必须另给明确的独立scene/region划分JSON。nuScenes省略该参数时保留官方划分，不重分配相邻帧。
+
+下载器使用串行请求、有限重试和原子文件写入，尊重429/Retry-After；长时间限流会提示稍后重跑，不轮换主机绕过限制。XML错误/截断、缺节点、缺关系成员、冲突版本和损坏缓存不能产生完成标记。缓存只在查询、端点和文件校验一致时复用；不会在重新训练时静默换成另一版当前OSM。要使用新快照，指定新的缓存目录及新的输出目录。
+
+**范围与对象完整性分别检查。** 下载来源sidecar的哈希须与XML一致；逐个way节点和递归关系成员必须完整。多块合并记录真正的查询区域并集，核验每帧完整render bbox被覆盖，不把包围所有块的大矩形伪称为完整查询区域。不根据返回节点的包围盒推断覆盖。局部查询仍可能漏掉边界全在查询区域外的大型包围面；完整引用不是独立测绘真值。
+
+OSM和来源记录写入 `OUT/osm/`，共享缓存默认 `OUT.parent/.osm-cache/`。记录每块查询范围、来源时间、OSM数据库时间、SHA256，以及 `© OpenStreetMap contributors / ODbL`；不同块不是同一时刻的历史快照。当前OSM与KITTI/Boreas/nuScenes拍摄年份不同，仍可能有新增/拆除建筑、缺失标签和样式道路宽度差异。
+
+高级选项：
+
+- `--osm file.osm`：使用已有完整XML。
+- `--osm-map regions.json`：使用 `{region_or_location: XML路径}` 映射；`.osm.pbf` 应先用osmium等工具导出XML。
+- `--osm-endpoint URL`：自建/指定Overpass。大范围训练优先区域导出或自建实例；公共服务每次运行最多有限地图块，超限会给出使用区域提取的提示。
+- `--osm-provider osm-api`：仅小区域显式使用OSM编辑API的map/full读取，不是默认下载源或Overpass失败后的自动备用源。
+
+下载设计依据：[Overpass官方POST用法](https://wiki.openstreetmap.org/wiki/Overpass_API#Quick_Start_(60_seconds):_for_Developers/Programmers)、[递归成员语义](https://wiki.openstreetmap.org/wiki/Overpass_API/Overpass_QL#Recurse_down_relations_.28.3E.3E.29)、[公共实例使用与限流](https://dev.overpass-api.de/overpass-doc/en/preface/commons.html)、[OSMF API用途说明](https://operations.osmfoundation.org/policies/api/)。
 
 ## 结构监督如何产生
 

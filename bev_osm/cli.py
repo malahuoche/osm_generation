@@ -21,9 +21,9 @@ def parser():
     d.add_argument('--dataset', required=True, choices=DATASETS)
     d.add_argument('--raw-root', required=True, type=Path)
     d.add_argument('--out', required=True, type=Path)
-    d.add_argument('--splits', help='Scene split JSON; nuScenes also supports official')
+    d.add_argument('--splits', help='Scene split JSON; omitted: discover KITTI/Boreas as train, nuScenes official splits')
     osm = d.add_mutually_exclusive_group()
-    osm.add_argument('--osm', type=Path, help='Local complete OSM XML; omitted: fetch per-scene bounding boxes')
+    osm.add_argument('--osm', type=Path, help='Local complete OSM XML; omitted: automatically download and cache route OSM')
     osm.add_argument('--osm-map', type=Path, help='JSON mapping region/location to complete OSM XML path')
     d.add_argument('--version', default='v1.0-mini')
     d.add_argument('--frame-stride', type=int, default=1)
@@ -34,6 +34,8 @@ def parser():
     d.add_argument('--georef-file', type=Path)
     d.add_argument('--osm-provider', choices=('overpass','osm-api'), default='overpass')
     d.add_argument('--osm-endpoint', default='https://overpass-api.de/api/interpreter')
+    d.add_argument('--osm-cache', type=Path, help='Shared download cache; default OUT-parent/.osm-cache')
+    d.add_argument('--offline', action='store_true', help='Require local renderer sources and cached/local OSM; never download')
     d.add_argument('--max-stars', type=int)
     d.add_argument('--vertex-sigma-m', type=float, default=2.5)
     d.add_argument('--strict-region-holdout', action='store_true')
@@ -85,14 +87,17 @@ def main(argv=None):
         config = load_config('mia',args.dataset,args.config)
         os.environ['MIA_REPO'] = config['assets']['mia_repo']
         os.environ['MAP_MACHINE_REPO'] = config['assets']['map_machine_repo']
-        from .datasets import preprocess
+        from .datasets.auto_prepare import resolve_splits, ensure_render_sources
+        splits = resolve_splits(args.dataset,args.raw_root,args.splits,args.version)
+        ensure_render_sources(config,offline=args.offline)
+        from .datasets.preprocess import preprocess
         kwargs = {k:getattr(args,k) for k in ('version','frame_stride','reference_gps',
-            'georef_mode','georef_file','osm_provider','osm_endpoint','vertex_sigma_m','strict_region_holdout')}
+            'georef_mode','georef_file','osm_provider','osm_endpoint','osm_cache','offline','vertex_sigma_m','strict_region_holdout')}
         if args.max_frames is not None:kwargs['max_frames']=args.max_frames
         if args.max_stars is not None:kwargs['max_stars']=args.max_stars
         if args.gps_files:kwargs['gps_files']=json.loads(args.gps_files.read_text())
         osm = json.loads(args.osm_map.read_text()) if args.osm_map else args.osm
-        result = preprocess(args.dataset,args.raw_root,args.out,args.splits,osm,**kwargs)
+        result = preprocess(args.dataset,args.raw_root,args.out,splits,osm,**kwargs)
         print(result); return
     if args.command == 'export-mia':
         from .engine import export_mia

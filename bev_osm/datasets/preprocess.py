@@ -1,13 +1,9 @@
-"""One entry point: raw RGB/calibration/poses + explicit OSM -> prepared data."""
+"""One command: calibrated RGB -> automatic OSM download -> audited native labels."""
 
-import datetime
 import importlib
 import json
+import hashlib
 from pathlib import Path
-import urllib.parse
-import urllib.request
-import warnings
-import xml.etree.ElementTree as ET
 import numpy as np
 from pyproj import Geod
 from .geometry import digest, grid_xy, native_bbox, projection_support, xy_to_latlon
@@ -36,69 +32,38 @@ def read_splits(split_file, dataset, version):
     return assignments
 
 
-def validate_osm(path):
-    root = ET.parse(path).getroot()
-    if root.tag != "osm" or root.find("remark") is not None:
-        raise ValueError(f"Invalid/incomplete OSM XML: {path}")
-    elements = {(e.tag, e.get("id")) for e in root}
-    for way in root.findall("way"):
-        if any(("node", n.get("ref")) not in elements for n in way.findall("nd")):
-            raise ValueError(f"Incomplete OSM way {way.get('id')}: {path}")
-    for relation in root.findall("relation"):
-        if any(t.get("k") == "type" and t.get("v") == "multipolygon" for t in relation.findall("tag")):
-            if any((m.get("type"), m.get("ref")) not in elements for m in relation.findall("member")):
-                raise ValueError(f"Incomplete OSM multipolygon {relation.get('id')}: {path}")
-    if not root.findall("node"):
-        raise ValueError(f"OSM source has no nodes: {path}")
-    return root
+# Public imports preserved for existing callers/tests.
+from .osm_download import validate_osm, download_osm, download_region_osm, boxes_cover_bbox
 
 
-def download_osm(bbox, out, provider="overpass", endpoint="https://overpass-api.de/api/interpreter"):
-    """Download one bounded snapshot including complete source relations."""
-    west, south, east, north = bbox
-    query = (f"[out:xml][timeout:120];(node({south},{west},{north},{east});"
-             f"way({south},{west},{north},{east});relation[type=multipolygon]({south},{west},{north},{east}););"
-             "(._;>>;);out meta;")
-    if provider == "osm-api":
-        if (east-west)*(north-south) > .25:
-            raise ValueError("OSM map API bbox exceeds 0.25 square degrees; supply regional XML or use Overpass")
-        url = "https://api.openstreetmap.org/api/0.6/map?bbox=" + ",".join(map(str, bbox))
-    elif provider == "overpass":
-        url = endpoint + "?" + urllib.parse.urlencode({"data": query})
-    else:
-        raise ValueError("osm_provider must be overpass or osm-api")
-    headers = {"User-Agent": "bev-osm-research-preprocessing/1.0"}
-    with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=180) as response:
-        data = response.read()
-    root = ET.fromstring(data)
-    if root.tag != "osm" or root.find("remark") is not None:
-        raise ValueError("OSM server returned incomplete/error response")
-    requests = [url]
-    if provider == "osm-api":
-        known = {(e.tag, e.get("id")) for e in root}
-        for relation in list(root.findall("relation")):
-            if not any(t.get("k") == "type" and t.get("v") == "multipolygon" for t in relation.findall("tag")):
-                continue
-            if any((m.get("type"), m.get("ref")) not in known for m in relation.findall("member")):
-                extra = f"https://api.openstreetmap.org/api/0.6/relation/{relation.get('id')}/full"
-                with urllib.request.urlopen(urllib.request.Request(extra, headers=headers), timeout=120) as response:
-                    fetched = ET.fromstring(response.read())
-                requests.append(extra)
-                for element in fetched:
-                    key = (element.tag, element.get("id"))
-                    if key not in known:
-                        root.append(element); known.add(key)
-        data = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_bytes(data)
-    validate_osm(out)
-    out.with_suffix(".source.json").write_text(json.dumps(dict(provider=provider, requests=requests,
-        bbox=bbox, retrieved_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        sha256=digest(out), note="Current OSM weak labels; not contemporaneous survey ground truth"), indent=2) + "\n")
-    return out
+def _canonical(value):
+    if isinstance(value, Path):
+        return str(value.resolve())
+    if isinstance(value, dict):
+        return {str(key): _canonical(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_canonical(child) for child in value]
+    return value
 
 
-def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
+def _request_record(dataset, raw_root, assignments, rows, osm, options):
+    def describe(path):
+        return dict(path=str(Path(path).resolve()),sha256=digest(path))
+    explicit_sources = ({str(region):describe(path) for region,path in osm.items()}
+                        if isinstance(osm,dict) else (describe(osm) if osm else None))
+    semantic_options = {k:v for k,v in options.items() if k not in ('offline','osm_cache')}
+    payload = _canonical(dict(dataset=dataset,raw_root=Path(raw_root),assignments=assignments,
+        inputs=rows,options=semantic_options,
+        explicit_osm=explicit_sources,
+        source_sha256={p.name:digest(p) for p in Path(__file__).parent.glob('*.py')},
+        renderer_sha256=digest(Path(__file__).parents[1]/'native_renderer.py')))
+    encoded = json.dumps(payload,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    return dict(schema_version=1,sha256=hashlib.sha256(encoded).hexdigest(),dataset=dataset,
+        raw_root=str(Path(raw_root).resolve()),records=len(rows),assignments=assignments,
+        note='Fingerprint includes selected raw image/pose/calibration content hashes and effective request; downloaded OSM is pinned in output audit')
+
+
+def preprocess(dataset, raw_root, out, split_file=None, osm=None, **kwargs):
     """Return manifest.jsonl; model inputs contain RGB and STATIC calibration only.
 
     `osm`: XML path; dict region/location -> XML path; or None to download a
@@ -116,8 +81,8 @@ def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
     if kwargs.get("max_stars") is not None and int(kwargs["max_stars"]) < 1:
         raise ValueError("max_stars must be positive")
     out = Path(out).resolve()
-    if (out / "manifest.jsonl").exists() or (out / "complete.json").exists():
-        raise FileExistsError("Prepared output already exists; choose a fresh output directory")
+    from .auto_prepare import resolve_splits
+    split_file = resolve_splits(dataset, raw_root, split_file, kwargs.get("version", "v1.0-mini"))
     assignments = read_splits(split_file, dataset, kwargs.get("version", "v1.0-mini"))
     if kwargs.get("strict_region_holdout", False):
         by_region = {}
@@ -129,12 +94,25 @@ def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
     rows = adapter.index(raw_root, assignments, **kwargs)
     if not rows:
         raise ValueError("No selected raw frames")
-    from ..data_audit import validate_visual_record
+    from ..data_audit import validate_visual_record, audit_prepared
+    from ..manifest import save_json
+    request = _request_record(dataset, raw_root, assignments, rows, osm, kwargs)
+    request_path = out/'request.json'
+    if out.exists() and any(out.iterdir()):
+        if not request_path.is_file() or json.loads(request_path.read_text()).get('sha256') != request['sha256']:
+            raise FileExistsError('Output belongs to another request or older preprocessing; choose a fresh --out directory')
+        if (out/'complete.json').is_file():
+            audit_prepared(out/'manifest.jsonl')
+            print(f'Already prepared and audited: {out}', flush=True)
+            return out/'manifest.jsonl'
+        print('Resuming the same preparation request; valid OSM cache will be reused.', flush=True)
     for row in rows:
         # Validate actual decoding as well as the independent shared geometry
         # contract before expensive raster generation can produce paired GT.
         validate_visual_record(row, check_images=True)
     out.mkdir(parents=True, exist_ok=True)
+    save_json(request_path, request)
+    save_json(out/"splits.resolved.json", assignments)
     for name in ("targets", "metadata", "osm"):
         (out / name).mkdir(exist_ok=True)
     sources, source_bounds, source_hashes = {}, {}, {}
@@ -146,18 +124,20 @@ def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
             raise ValueError(f"No explicit OSM source configured for region {region}")
         if source is None:
             boxes = np.array([native_bbox(row["_geo"], row["grid"], margin=80) for row in region_rows])
-            bbox = [float(boxes[:, 0].min()), float(boxes[:, 1].min()), float(boxes[:, 2].max()), float(boxes[:, 3].max())]
-            source = download_osm(bbox, out / "osm" / f"{len(sources):03d}.osm",
-                kwargs.get("osm_provider", "overpass"), kwargs.get("osm_endpoint", "https://overpass-api.de/api/interpreter"))
+            source = download_region_osm(boxes.tolist(), out / "osm" / f"{len(sources):03d}.osm",
+                provider=kwargs.get("osm_provider", "overpass"), endpoint=kwargs.get("osm_endpoint", "https://overpass-api.de/api/interpreter"),
+                cache_dir=kwargs.get("osm_cache") or out.parent/".osm-cache", offline=kwargs.get("offline",False))
         source = Path(source).resolve()
         xml = validate_osm(source)
         bounds = xml.find("bounds")
-        if bounds is not None:
-            source_bounds[region] = [float(bounds.get(k)) for k in ("minlon", "minlat", "maxlon", "maxlat")]
-        else:
-            source_info = source.with_suffix(".source.json")
-            if source_info.exists():
-                source_bounds[region] = json.loads(source_info.read_text()).get("bbox")
+        source_info = source.with_suffix(".source.json")
+        if source_info.exists():
+            info = json.loads(source_info.read_text())
+            if info.get('sha256') != digest(source):
+                raise ValueError(f'OSM source differs from its download metadata: {source}')
+            source_bounds[region] = info.get('coverage_boxes') or ([info['bbox']] if info.get('bbox') else [])
+        elif bounds is not None:
+            source_bounds[region] = [[float(bounds.get(k)) for k in ("minlon", "minlat", "maxlon", "maxlat")]]
         sources[region] = source
         source_hashes[region] = digest(source)
     from .. import native_renderer as native
@@ -168,9 +148,9 @@ def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
         geo = row["_geo"]
         points = xy_to_latlon(grid_xy(grid), geo)
         bounds = source_bounds.get(row["region"])
-        if bounds and (points[..., 1].min() < bounds[0] or points[..., 0].min() < bounds[1] or
-                       points[..., 1].max() > bounds[2] or points[..., 0].max() > bounds[3]):
-            raise ValueError(f"{row['id']}: target grid extends beyond explicit OSM extract bounds; supply a larger source")
+        required_bbox = native_bbox(geo, grid)
+        if bounds and not boxes_cover_bbox(bounds, required_bbox):
+            raise ValueError(f"{row['id']}: complete rendering extent exceeds verified OSM coverage; supply a larger source")
         _, _, ground_x = Geod(ellps="WGS84").inv(points[0, 0, 1], points[0, 0, 0],
                                                 points[0, 1, 1], points[0, 1, 0])
         _, _, ground_y = Geod(ellps="WGS84").inv(points[0, 0, 1], points[0, 0, 0],
@@ -196,7 +176,8 @@ def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
             heading_degrees=row["_heading"], render_bbox=bbox, renderer=rendered["metadata"],
             geodesic_cell_size_m=[float(ground_x), float(ground_y)],
             nominal_cell_size_m=grid["resolution"],
-            source_bounds_verified=bounds is not None,
+            source_bounds_verified=bool(bounds), required_render_bbox=required_bbox,
+            coverage_check="render_bbox_containment" if bounds else "unverified_external_xml",
             osm_source=str(source), osm_sha256=source_hashes[row["region"]], target_sha256=digest(target_path))
         metadata_path.write_text(json.dumps(metadata, indent=2) + "\n")
         record = {key: value for key, value in row.items() if not key.startswith("_")}
@@ -221,6 +202,9 @@ def preprocess(dataset, raw_root, out, split_file, osm=None, **kwargs):
         osm_sources={region: dict(path=str(path), sha256=digest(path)) for region, path in sources.items()},
         records_audit=audits)
     (out / "audit.json").write_text(json.dumps(audit, indent=2) + "\n")
-    (out / "complete.json").write_text(json.dumps(dict(manifest_sha256=digest(manifest_path),
-        audit_sha256=digest(out / "audit.json"), records=len(rows)), indent=2) + "\n")
+    checked = audit_prepared(manifest_path)
+    save_json(out/"validation.json", checked)
+    save_json(out/"complete.json", dict(manifest_sha256=digest(manifest_path),
+        audit_sha256=digest(out/"audit.json"),records=len(rows)))
+    print(f"Validated {checked['checked_camera_images']} camera images and {len(rows)} six-layer targets.", flush=True)
     return manifest_path
