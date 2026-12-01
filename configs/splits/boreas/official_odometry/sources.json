@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "dataset": "boreas",
+  "protocol": "official_odometry",
+  "title": "Boreas official odometry sequence split reused for OSM",
+  "authority": "official_dataset_other_task",
+  "exported_utc": "2026-12-01",
+  "scene_counts": {
+    "train": 31,
+    "val": 0,
+    "test": 13
+  },
+  "sources": [
+    {
+      "url": "https://github.com/utiasASRL/pyboreas/blob/8e100ff82ecd4992511da61b016398dbd230f205/pyboreas/data/splits.py",
+      "commit": "8e100ff82ecd4992511da61b016398dbd230f205",
+      "sha256": "e57488ff5f3234f97ba1f321de836920c4434aa1bce32b5569475c7b943517a4"
+    }
+  ],
+  "geographic_claim": "Multi-season repeated-route split, not disjoint unseen geography.",
+  "task_adaptation": "Keep official sequence membership, replace odometry/localization target with native OSM weak reference, use camera-only model inputs. Not an official Boreas OSM benchmark.",
+  "validation_policy": "No official validation split. Train with fixed predeclared budget or explicitly derive and disclose a train-only validation subset; never use test for tuning.",
+  "source_discrepancy": "Source docstring advertises 32 odometry /30 localization training sequences, but actual pinned arrays contain 31 /28; use executable arrays.",
+  "exported_txt_sha256": {
+    "train": "27cbd96290a3ba1f90c2b269b68698f6fecc1052ebfd2aa0d8c3d76fefd584ea",
+    "val": "ac53acce548a676db673bb258a9b8e2572d82fb48ac4e548886de463d4d36a9d",
+    "test": "c6e7ca8fa0f0393c61d500bfafd5c0d6b58dc8435cdde8ea3909c941f0023009"
+  }
+}

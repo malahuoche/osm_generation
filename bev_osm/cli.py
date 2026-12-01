@@ -21,7 +21,8 @@ def parser():
     d.add_argument('--dataset', required=True, choices=DATASETS)
     d.add_argument('--raw-root', required=True, type=Path)
     d.add_argument('--out', required=True, type=Path)
-    d.add_argument('--splits', help='Scene split JSON; omitted: discover KITTI/Boreas as train, nuScenes official splits')
+    d.add_argument('--splits', help='Directory with train.txt/val.txt/test.txt (legacy JSON accepted); omitted: published dataset preset')
+    d.add_argument('--allow-partial-split', action='store_true', help='Allow missing sequences/frames; mark output as a protocol subset')
     osm = d.add_mutually_exclusive_group()
     osm.add_argument('--osm', type=Path, help='Local complete OSM XML; omitted: automatically download and cache route OSM')
     osm.add_argument('--osm-map', type=Path, help='JSON mapping region/location to complete OSM XML path')
@@ -72,6 +73,16 @@ def parser():
         e.add_argument('--limit', type=int, help='Diagnostic subset only; report marks it limited')
         e.add_argument('--config', help='Override asset locations when moving checkpoint to a server')
         e.add_argument('--allow-incomplete', action='store_true', help='Smoke/debug checkpoint, not trained performance')
+    i = commands.add_parser('inspect', help='Visualize actual RGB, six-layer OSM and camera/BEV projection checks')
+    i.add_argument('--data', required=True)
+    i.add_argument('--out', required=True)
+    i.add_argument('--split', choices=('train','val','test'))
+    i.add_argument('--limit', type=int, default=3)
+    i.add_argument('--features', action='store_true', help='Also run the full pretrained MIA BEV extractor')
+    i.add_argument('--device', default='auto')
+    i.add_argument('--config')
+    i.add_argument('--camera-height-m', type=float, help='Optional assumed camera height above a flat road for front-view IPM')
+    i.add_argument('--ground-z-ego', type=float, help='Optional assumed flat road elevation in nuScenes ego coordinates')
     a = commands.add_parser('audit', help='Validate prepared geometry, labels and image paths')
     a.add_argument('--data', required=True)
     return p
@@ -92,7 +103,7 @@ def main(argv=None):
         ensure_render_sources(config,offline=args.offline)
         from .datasets.preprocess import preprocess
         kwargs = {k:getattr(args,k) for k in ('version','frame_stride','reference_gps',
-            'georef_mode','georef_file','osm_provider','osm_endpoint','osm_cache','offline','vertex_sigma_m','strict_region_holdout')}
+            'georef_mode','georef_file','allow_partial_split','osm_provider','osm_endpoint','osm_cache','offline','vertex_sigma_m','strict_region_holdout')}
         if args.max_frames is not None:kwargs['max_frames']=args.max_frames
         if args.max_stars is not None:kwargs['max_stars']=args.max_stars
         if args.gps_files:kwargs['gps_files']=json.loads(args.gps_files.read_text())
@@ -125,6 +136,11 @@ def main(argv=None):
                        for k,v in overrides.items()}
         print(evaluate(args.checkpoint,manifest_path(args.data),args.out,args.split,args.device,
             args.steps,args.command=='evaluate',args.limit,overrides,args.allow_incomplete)); return
+    if args.command == 'inspect':
+        from .inspection import inspect_dataset
+        print(inspect_dataset(manifest_path(args.data), args.out, split=args.split, limit=args.limit,
+            with_features=args.features, config=args.config, device=args.device,
+            camera_height_m=args.camera_height_m, ground_z_ego=args.ground_z_ego)); return
     if args.command == 'audit':
         from .data_audit import audit_prepared
         print(json.dumps(audit_prepared(manifest_path(args.data)), indent=2))

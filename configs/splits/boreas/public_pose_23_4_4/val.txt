@@ -1,0 +1,6 @@
+# Local camera-to-OSM adaptation using only public-pose odom_train recordings.
+# Not the official Boreas benchmark; see README.md.
+boreas-2021-01-15-12-17
+boreas-2021-04-13-14-49
+boreas-2021-07-27-14-43
+boreas-2021-10-22-11-36

@@ -12,6 +12,11 @@ from torch.utils.data import DataLoader
 from .manifest import PreparedDataset, collate, visual_inputs, to_device, sha256, save_json
 
 
+def split_protocol(manifest):
+    path = Path(manifest).resolve().parent/'split-protocol.json'
+    return json.loads(path.read_text()) if path.is_file() else {'provenance': 'legacy/custom manifest; no published protocol recorded'}
+
+
 def seed_everything(seed):
     random.seed(seed); np.random.seed(seed); torch.manual_seed(seed)
     if torch.cuda.is_available():
@@ -223,6 +228,7 @@ def train(config, manifest, out, device='auto', stage='all', resume=False,
     save_json(out/'config.json', config)
     save_json(out/'provenance.json', {'manifest': str(Path(manifest).resolve()),
         'manifest_sha256': sha256(manifest), 'train_samples': len(dataset),
+        'split_protocol': split_protocol(manifest),
         'train_ids': [r['id'] for r in dataset.rows], 'grid': dataset.grid,
         'checkpoint_selection': 'fixed final epoch; validation never selects test results',
         'methods': list(pipeline.method.stages), 'image_only_prediction': True})
@@ -355,9 +361,11 @@ def evaluate(checkpoint, manifest, out, split='test', device='auto', steps=None,
         records.append(record)
         save_json(out/'progress.json', {'completed': len(records), 'total': len(dataset)})
         print(f'Predict {len(records)}/{len(dataset)} {sid}', flush=True)
+    protocol = split_protocol(manifest)
     metadata = {'method': config['method'], 'dataset': config['dataset'], 'split': split,
+        'split_protocol': protocol,
         'checkpoint_origin': ck.get('origin', 'local staged training'),
-        'scored': score, 'limited': limit is not None, 'count': len(records), 'grid': dataset.grid,
+        'scored': score, 'limited': limit is not None or bool(protocol.get('limited')),  'count': len(records), 'grid': dataset.grid,
         'image_only': True, 'checkpoint_sha256': sha256(checkpoint),
         'manifest_sha256': sha256(manifest), 'allow_incomplete': allow_incomplete, 'records': records}
     if score:

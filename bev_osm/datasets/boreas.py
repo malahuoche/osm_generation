@@ -4,6 +4,7 @@ import csv
 from pathlib import Path
 import numpy as np
 from PIL import Image
+from .splits import frame_selected
 from .calibration import enu_basis, boreas_rotation, level_camera, boreas_camera_geometry
 from .geometry import FRONT_GRID, camera_dict, digest
 
@@ -44,7 +45,8 @@ def index(raw_root, assignments, *, frame_stride=1, max_frames=0,
         calibration_hash = {name: digest(seq / "calib" / name) for name in calib_files}
         intrinsic, ego_camera = boreas_camera_geometry(seq / "calib")
         static_rp = level_camera(ego_camera[:3, :3])[1].tolist()
-        files = sorted((seq / "camera").glob("*.png"))[::frame_stride]
+        files = [p for p in sorted((seq / "camera").glob("*.png"))
+                 if frame_selected(selection, p.stem)][::frame_stride]
         if not files:
             raise FileNotFoundError(f"No Boreas RGB frames in {seq}/camera")
         for image in files:

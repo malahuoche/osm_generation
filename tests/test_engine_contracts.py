@@ -165,7 +165,7 @@ class ConfigurationContracts(unittest.TestCase):
                 main(['preprocess', '--dataset', 'nuscenes', '--raw-root', '/data/raw',
                       '--out', '/not-created', '--osm-map', str(region_map)])
             self.assertEqual(prepare.call_args.args[4], sources)
-            self.assertEqual(prepare.call_args.args[3], 'official')
+            self.assertEqual(prepare.call_args.args[3].name, 'official_mini')
             sources_setup.assert_called_once()
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
             parser().parse_args(['preprocess', '--dataset', 'kitti', '--raw-root', 'raw',
@@ -368,6 +368,17 @@ class ResumeContracts(unittest.TestCase):
                 summary = engine.evaluate(checkpoint, manifest, root/'evaluation', split='train', device='cpu')
             self.assertEqual(json.loads(summary.read_text())['count'], 4)
             self.assertTrue((root/'evaluation/index.html').is_file())
+
+    def test_partial_prepared_protocol_remains_limited_in_evaluation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); manifest = fixture(root)
+            (manifest.parent/'split-protocol.json').write_text(json.dumps({'limited': True, 'title': 'partial source protocol'}))
+            with patch.object(engine, 'Pipeline', ResumePipeline):
+                checkpoint = engine.train(config(), manifest, root/'training', device='cpu')
+                summary = engine.evaluate(checkpoint, manifest, root/'evaluation', split='train', device='cpu')
+            metadata = json.loads(summary.read_text())
+            self.assertTrue(metadata['limited'])
+            self.assertEqual(metadata['split_protocol']['title'], 'partial source protocol')
 
     def test_evaluation_rejects_nonpositive_limit(self):
         with tempfile.TemporaryDirectory() as directory:

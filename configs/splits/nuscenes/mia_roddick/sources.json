@@ -1,0 +1,47 @@
+{
+  "title": "MIA author-code Roddick nuScenes split",
+  "authority": "author_code",
+  "versions": [
+    "v1.0-trainval"
+  ],
+  "roles_by_version": {
+    "v1.0-trainval": [
+      "train",
+      "val"
+    ]
+  },
+  "scene_counts": {
+    "train": 698,
+    "val": 148,
+    "test": 0
+  },
+  "sources": [
+    {
+      "url": "https://github.com/MapItAnywhere/MapItAnywhere/blob/6dbfaa569c7f384204a9c4c5b915414c1c87451f/mapper/data/nuscenes/splits_roddick.py",
+      "commit": "6dbfaa569c7f384204a9c4c5b915414c1c87451f",
+      "sha256": "cd9df934925cb8f1dffdbc14b751836d870ab1ead295ae5bfc9fe0299e56733b"
+    },
+    {
+      "url": "https://arxiv.org/html/2407.08726v2#S5",
+      "section": "5 Experimental Setup"
+    }
+  ],
+  "excluded_from_official_trainval": [
+    "scene-0410",
+    "scene-0641",
+    "scene-0805",
+    "scene-0910"
+  ],
+  "calibration_role": "The 50 author calibration scenes are a subset of train, not an independent validation/test set. Not exported as test.",
+  "geographic_claim": "MIA section 5 calls its Roddick split geographically non-overlapping; membership copied exactly, no new geometry proof is implied.",
+  "task_adaptation": "MIA evaluates CAM_FRONT. This project reuses the scene split for six RGB cameras and six-layer OSM labels, not exact paper metrics.",
+  "schema_version": 1,
+  "dataset": "nuscenes",
+  "protocol": "mia_roddick",
+  "exported_utc": "2026-12-01",
+  "exported_txt_sha256": {
+    "train": "bb8fc52dbe2a2dd630f7fb4bfb9694814488b7c3886b5ad228b01e176965d722",
+    "val": "b6c2d0c7fb1e64948f9745f3991a0d3097a9a0e435e0b67545bbb907ac7f5af6",
+    "test": "9b0ef504b219a369f2ee66af38b3153de362af60c4279f07b232ca2ff89bce03"
+  }
+}

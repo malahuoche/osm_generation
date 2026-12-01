@@ -1,0 +1,36 @@
+{
+  "sources": [
+    {
+      "url": "https://github.com/nutonomy/nuscenes-devkit/blob/b40adc467b919192899405d9b77871afee8efa07/python-sdk/nuscenes/utils/splits.py",
+      "commit": "b40adc467b919192899405d9b77871afee8efa07",
+      "sha256": "eab6fa5e2536a2a85bd9451fb35771833e262b4b96319a6b26fee1dce8f4e2cd"
+    }
+  ],
+  "geographic_claim": "Official scene split; no blanket guarantee of disjoint geographic footprints.",
+  "task_adaptation": "Reuse scene membership for six-camera RGB to native six-layer OSM weak reference. This is not an official nuScenes OSM prediction leaderboard.",
+  "title": "nuScenes official mini debugging split",
+  "authority": "official_dataset_debug",
+  "versions": [
+    "v1.0-mini"
+  ],
+  "roles_by_version": {
+    "v1.0-mini": [
+      "train",
+      "val"
+    ]
+  },
+  "scene_counts": {
+    "train": 8,
+    "val": 2,
+    "test": 0
+  },
+  "schema_version": 1,
+  "dataset": "nuscenes",
+  "protocol": "official_mini",
+  "exported_utc": "2026-12-01",
+  "exported_txt_sha256": {
+    "train": "fb1365ecdf1973ee291e5718e324cba699ae46dc0aae0ef1908eb17ca3ab6623",
+    "val": "405ab8693e7682d092bfe9d5a83e8152fb88f5f019d53b29e91ae629f02e1b45",
+    "test": "812f57ca83ced203861cf2e69ef49ed0bbf1ef48d29d1369ff0e8ce09821c504"
+  }
+}

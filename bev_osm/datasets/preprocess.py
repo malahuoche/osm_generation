@@ -13,12 +13,17 @@ NATIVE_CHANNELS = [0, 1, 2, 4, 6, 7]
 
 
 def read_splits(split_file, dataset, version):
-    if dataset == "nuscenes" and (split_file is None or str(split_file) == "official"):
+    if dataset == "nuscenes" and str(split_file) == "official":
         from .nuscenes import official_assignments
         return official_assignments(version)
     if split_file is None:
-        raise ValueError("KITTI/Boreas require an explicit scene-disjoint split JSON")
-    data = split_file if isinstance(split_file, dict) else json.loads(Path(split_file).read_text())
+        from .splits import resolve_protocol
+        split_file = resolve_protocol(dataset, version)
+    if not isinstance(split_file, dict) and Path(split_file).is_dir():
+        from .splits import load_split_directory
+        data = load_split_directory(split_file, dataset, version)
+    else:
+        data = split_file if isinstance(split_file, dict) else json.loads(Path(split_file).read_text())
     assignments = {}
     for split in ("train", "val", "test"):
         for entry in data.get(split, []):
@@ -27,6 +32,8 @@ def read_splits(split_file, dataset, version):
                 raise ValueError(f"Scene occurs in multiple splits: {scene}")
             region = entry.get("region", scene) if isinstance(entry, dict) else data.get("regions", {}).get(scene, scene)
             assignments[scene] = dict(split=split, region=region)
+            if isinstance(entry, dict) and 'frame_ranges' in entry:
+                assignments[scene]['frame_ranges'] = entry['frame_ranges']
     if not assignments:
         raise ValueError("Split file contains no train/val/test scenes")
     return assignments
@@ -83,7 +90,18 @@ def preprocess(dataset, raw_root, out, split_file=None, osm=None, **kwargs):
     out = Path(out).resolve()
     from .auto_prepare import resolve_splits
     split_file = resolve_splits(dataset, raw_root, split_file, kwargs.get("version", "v1.0-mini"))
+    from .splits import load_split_directory
+    if not isinstance(split_file, dict) and Path(split_file).is_dir():
+        split_file = load_split_directory(split_file, dataset, kwargs.get("version", "v1.0-mini"))
     assignments = read_splits(split_file, dataset, kwargs.get("version", "v1.0-mini"))
+    from .auto_prepare import select_available
+    assignments, availability = select_available(dataset, raw_root, assignments,
+        kwargs.get("version", "v1.0-mini"), kwargs.get("allow_partial_split", False))
+    protocol = dict(split_file.get('_protocol', {})) if isinstance(split_file, dict) else {}
+    protocol.update(availability=availability, frame_stride=kwargs.get('frame_stride', 1),
+                    max_frames=kwargs.get('max_frames', 0))
+    protocol['limited'] = bool(availability['partial'] or protocol['frame_stride'] != 1 or protocol['max_frames'])
+    kwargs['split_protocol'] = protocol
     if kwargs.get("strict_region_holdout", False):
         by_region = {}
         for item in assignments.values():
@@ -113,6 +131,11 @@ def preprocess(dataset, raw_root, out, split_file=None, osm=None, **kwargs):
     out.mkdir(parents=True, exist_ok=True)
     save_json(request_path, request)
     save_json(out/"splits.resolved.json", assignments)
+    save_json(out/"split-protocol.json", protocol)
+    split_out = out/'splits'; split_out.mkdir(exist_ok=True)
+    for role in ('train', 'val', 'test'):
+        # Exact prepared sample IDs make the executed subset reproducible.
+        (split_out/f'{role}.txt').write_text(''.join(row['id']+'\n' for row in rows if row['split'] == role))
     for name in ("targets", "metadata", "osm"):
         (out / name).mkdir(exist_ok=True)
     sources, source_bounds, source_hashes = {}, {}, {}
@@ -195,6 +218,7 @@ def preprocess(dataset, raw_root, out, split_file=None, osm=None, **kwargs):
         grid=rows[0]["grid"], native_channels=NATIVE_CHANNELS,
         split_counts={split: sum(row["split"] == split for row in rows) for split in ("train", "val", "test")},
         split_scope="explicit scene/sequence split; geographic separation not implied",
+        split_protocol=protocol,
         input_policy="RGB + static intrinsics/extrinsics only; OSM and global pose are training/label construction only",
         support_policy="static horizontal camera projection/range; not occlusion or proof of observation",
         ground_truth_caveat="OSM incompleteness, acquisition-date mismatch, native style widths and georeference error remain",

@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "dataset": "boreas",
+  "protocol": "public_pose_23_4_4",
+  "title": "Boreas public-pose camera-OSM adaptation 23/4/4",
+  "authority": "project_adaptation_of_official_train_pool",
+  "exported_utc": "2026-12-01",
+  "scene_counts": {
+    "train": 23,
+    "val": 4,
+    "test": 4
+  },
+  "sources": [
+    {
+      "url": "https://github.com/utiasASRL/pyboreas/blob/8e100ff82ecd4992511da61b016398dbd230f205/pyboreas/data/splits.py",
+      "commit": "8e100ff82ecd4992511da61b016398dbd230f205",
+      "sha256": "e57488ff5f3234f97ba1f321de836920c4434aa1bce32b5569475c7b943517a4"
+    },
+    {
+      "url": "https://github.com/utiasASRL/pyboreas/blob/8e100ff82ecd4992511da61b016398dbd230f205/README.md",
+      "section": "Evaluation / withheld test ground-truth poses"
+    }
+  ],
+  "geographic_claim": "Multi-season repeated-route split, not disjoint unseen geography.",
+  "task_adaptation": "Native six-layer OSM generation requires metric pose to build GT. Official odom_test GT is withheld, so default local train/val/test derives only from public odom_train. Model inputs remain camera RGB plus static calibration.",
+  "validation_policy": "Tune on four validation recordings only; four disjoint test recordings are final evaluation. Do not tune on them.",
+  "source_discrepancy": "Official odom_train executable array has 31 sequences. This 23/4/4 adaptation is not an official benchmark split.",
+  "exported_txt_sha256": {
+    "train": "b6d4e6023f8d67f271f068d0d397021f28446e386c953f11bf5602259c920110",
+    "val": "8ab0b3e8f84e2ed98aab8b32216463ce01bdcb6848741f8cc46ee438c298dd69",
+    "test": "85932dd0364bef76a7a83103b18407df2491b0d1978f3e2c19f9510b633f848b"
+  },
+  "selection_rule": "Fixed complete sequences selected across acquisition dates/seasons, with no random frame splitting. Validation/test IDs chosen by this project, not by Boreas authors.",
+  "parent_pool": "Exactly the 31 public-pose official odom_train sequences; no official odom_test sequence included."
+}

@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy.spatial.transform import Rotation
+from .splits import frame_selected
 from .calibration import camera_geometry, level_camera
 from .geometry import FRONT_GRID, camera_dict, digest
 
@@ -24,7 +25,8 @@ def index(raw_root, assignments, *, frame_stride=1, max_frames=0, **unused):
         if np.isnat(image_ns).any() or np.isnat(pose_ns).any() or np.any(np.diff(image_ns) <= np.timedelta64(0, "ns")) or np.any(np.diff(pose_ns) <= np.timedelta64(0, "ns")):
             raise ValueError(f"KITTI timestamps must be finite and strictly increasing: {scene}")
         static_rp = level_camera(camera_imu[:3, :3].T)[1].tolist()
-        files = sorted((sequence / "image_02/data").glob("*.png"))[::frame_stride]
+        files = [p for p in sorted((sequence / "image_02/data").glob("*.png"))
+                 if frame_selected(selection, p.stem)][::frame_stride]
         if not files:
             raise FileNotFoundError(f"No KITTI RGB frames: {sequence}/image_02/data")
         for image in files:

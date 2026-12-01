@@ -29,7 +29,8 @@ class PreparationWorkflow(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        image = self.root/'image.png'; Image.new('RGB',(32,24)).save(image)
+        image = self.root/SCENE[:10]/SCENE/'image_02/data/0000000000.png'
+        image.parent.mkdir(parents=True); Image.new('RGB',(32,24)).save(image)
         self.row = dict(id=SCENE+'/0000000000',dataset='kitti',scene_id=SCENE,region=SCENE,split='train',
             grid=dict(FRONT_GRID),views=[dict(image=str(image),camera=camera_dict([[30,0,16],[0,30,12],[0,0,1]],(32,24)))],
             _geo=dict(kind='enu',latitude=49.,longitude=8.,altitude=0.,origin_enu=[0.,0.,0.],

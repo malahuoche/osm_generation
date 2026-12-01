@@ -1,71 +1,111 @@
-"""Bounded raw-sequence discovery and renderer-only setup for preprocessing.
-
-Automatic discovery is an explicit train-only convenience, not a benchmark
-split. No sequence or adjacent frame is randomly assigned to validation/test.
-This module never downloads camera data or neural-network checkpoints.
-"""
+"""Published dataset splits and renderer-only setup; no image/checkpoint downloads."""
 from __future__ import annotations
 
 import importlib
 import os
 from pathlib import Path
-import re
 import warnings
 
 
 _DATASETS = ('kitti', 'boreas', 'nuscenes')
-_KITTI_DATE = re.compile(r'^\d{4}_\d{2}_\d{2}$')
-_BOREAS_SCENE = re.compile(r'^boreas-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}$')
-
-
-def _has_png(directory):
-    return directory.is_dir() and any(path.is_file() for path in directory.glob('*.png'))
-
-
 def resolve_splits(dataset, raw_root, split_file=None, version='v1.0-mini'):
-    """Keep explicit splits, otherwise discover train-only scenes at one level.
+    """Use explicit assignments, or the versioned published TXT protocol.
 
-    KITTI raw_root must contain date/scene/image_02/data. Boreas raw_root must
-    contain scene/camera. A date, scene, or camera directory passed as raw_root
-    is rejected; this function never silently climbs or recursively searches.
-    nuScenes retains its official split protocol, resolved by read_splits.
+    Missing downloads never change membership; availability is checked before
+    indexing. ``raw_root`` is kept in this API for existing callers.
     """
     if dataset not in _DATASETS:
         raise ValueError(f'Unknown dataset {dataset!r}; expected {_DATASETS}')
     if split_file is not None:
         return split_file
-    if dataset == 'nuscenes':
-        return 'official'
+    from .splits import resolve_protocol
+    return resolve_protocol(dataset, version)
+
+
+def select_available(dataset, raw_root, assignments, version='v1.0-mini', allow_partial=False):
+    """Validate selected downloads and report any explicit protocol subset.
+
+    Full official layouts are required. KITTI published frame intervals are
+    checked exactly; nuScenes requires all six images of each selected sample.
+    """
+    import csv
+    import json
+    from .splits import frame_selected
     root = Path(raw_root).expanduser().resolve()
-    if not root.is_dir():
-        raise FileNotFoundError(f'Raw dataset root does not exist: {root}')
-    scenes = []
-    if dataset == 'kitti':
-        layout = 'raw_root/YYYY_MM_DD/YYYY_MM_DD_drive_NNNN_sync/image_02/data/*.png'
-        if _KITTI_DATE.fullmatch(root.name) or (root/'image_02').is_dir():
-            raise ValueError(f'KITTI raw_root must be the parent of date directories, not a date/scene directory. Expected {layout}; received {root}')
-        for date in sorted(root.iterdir()):
-            if not date.is_dir() or not _KITTI_DATE.fullmatch(date.name):
+    available, missing, missing_frames = {}, [], {}
+    if dataset == 'nuscenes':
+        tables = {name: json.loads((root/version/f'{name}.json').read_text())
+                  for name in ('scene', 'sample', 'sample_data', 'calibrated_sensor', 'sensor')}
+        scenes = {row['token']:row['name'] for row in tables['scene']}
+        sensors = {row['token']:row for row in tables['sensor']}
+        camera_tokens = {row['token'] for row in tables['calibrated_sensor']
+                         if sensors[row['sensor_token']]['modality'] == 'camera'}
+        samples = {row['token']:scenes[row['scene_token']] for row in tables['sample']}
+        views = {}
+        for row in tables['sample_data']:
+            if row['is_key_frame'] and row['calibrated_sensor_token'] in camera_tokens:
+                views.setdefault(row['sample_token'], []).append(root/row['filename'])
+        good = {scene:[] for scene in scenes.values()}
+        for token, scene in samples.items():
+            if scene not in assignments:
                 continue
-            pattern = re.compile(r'^' + re.escape(date.name) + r'_drive_\d{4}_sync$')
-            for scene in sorted(date.iterdir()):
-                if scene.is_dir() and pattern.fullmatch(scene.name) and _has_png(scene/'image_02/data'):
-                    scenes.append(scene.name)
+            paths = views.get(token, [])
+            if len(paths) == 6 and all(path.is_file() for path in paths):
+                good[scene].append(token)
+            else:
+                missing_frames[scene] = missing_frames.get(scene, 0)+1
+        for scene, selection in assignments.items():
+            tokens = good.get(scene, [])
+            if not tokens:
+                missing.append(scene)
+            else:
+                available[scene] = dict(selection)
+                if allow_partial and scene in missing_frames:
+                    available[scene]['sample_tokens'] = sorted(tokens)
     else:
-        layout = 'raw_root/boreas-YYYY-MM-DD-HH-MM/camera/*.png'
-        if _BOREAS_SCENE.fullmatch(root.name) or (root/'camera').is_dir():
-            raise ValueError(f'Boreas raw_root must be the parent of sequence directories, not a sequence/camera directory. Expected {layout}; received {root}')
-        for scene in sorted(root.iterdir()):
-            if scene.is_dir() and _BOREAS_SCENE.fullmatch(scene.name) and _has_png(scene/'camera'):
-                scenes.append(scene.name)
-    if not scenes:
-        raise FileNotFoundError(f'No {dataset} sequences with actual front-camera PNG files at the required layout: {layout}. Received {root}. Reference GPS/calibration-only directories are not training scenes.')
-    warnings.warn(
-        f'No split file supplied: discovered {len(scenes)} {dataset} sequence(s); ALL are assigned to train. '
-        'There is NO validation or test set, and this does not measure unseen-scene generalization. '
-        'Provide explicit scene/region splits before evaluating generalization; frames are never randomly split.',
-        UserWarning, stacklevel=2)
-    return {'train': scenes, 'val': [], 'test': []}
+        for scene, selection in assignments.items():
+            directory = (root/scene[:10]/scene/'image_02/data' if dataset == 'kitti'
+                         else root/scene/'camera')
+            ids = {int(p.stem) for p in directory.glob('*.png') if p.stem.isdigit()}
+            selected = {number for number in ids if frame_selected(selection, number)}
+            if not selected:
+                missing.append(scene)
+                continue
+            available[scene] = dict(selection)
+            if 'frame_ranges' in selection:
+                expected = sum(last-first+1 for first,last in selection['frame_ranges'])
+                # Boreas timestamps are not continuous frame indices.
+                if dataset == 'kitti' and len(selected) < expected:
+                    missing_frames[scene] = expected-len(selected)
+            elif dataset == 'kitti':
+                timestamps = directory.parent/'timestamps.txt'
+                if timestamps.is_file():
+                    expected = len(timestamps.read_text().splitlines())
+                    absent = expected-len({i for i in selected if i < expected})
+                    if absent:missing_frames[scene] = absent
+            if dataset == 'boreas':
+                poses = root/scene/'applanix/camera_poses.csv'
+                if poses.is_file():
+                    with poses.open() as stream:
+                        expected = {int(row['GPSTime']) for row in csv.DictReader(stream)
+                                    if frame_selected(selection, row['GPSTime'])}
+                    absent = len(expected-selected)
+                    if absent:missing_frames[scene] = absent
+    report = dict(missing_sequences=sorted(missing), missing_frames=missing_frames,
+                  expected_sequences=len(assignments), available_sequences=len(available),
+                  partial=bool(missing or missing_frames))
+    if report['partial'] and not allow_partial:
+        details = ', '.join(missing[:8]) or str(missing_frames)
+        raise FileNotFoundError(
+            f'Incomplete {dataset} split: {len(missing)} sequences missing/empty, '
+            f'{sum(missing_frames.values())} selected frames/samples unavailable. {details}. '
+            'Use the official raw-root layout and download the selected data; '
+            'for a diagnostic subset explicitly add --allow-partial-split.')
+    if not available:
+        raise FileNotFoundError(f'No selected {dataset} camera data under {root}; verify raw-root and TXT split')
+    if report['partial']:
+        warnings.warn('Using a partial split, not the complete published benchmark; original split membership is preserved.', stacklevel=2)
+    return available, report
 
 
 def preflight_render_dependencies():

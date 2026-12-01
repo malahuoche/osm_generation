@@ -96,6 +96,9 @@ def index(raw_root, assignments, *, version="v1.0-mini", frame_stride=1, max_fra
         scene_name = scene["name"]
         if scene_name not in assignments:
             continue
+        allowed = assignments[scene_name].get('sample_tokens')
+        if allowed is not None and sample['token'] not in allowed:
+            continue
         count = scene_counts.get(scene_name, 0); scene_counts[scene_name] = count + 1
         if count % frame_stride:
             continue

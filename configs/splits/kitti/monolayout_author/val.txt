@@ -1,0 +1,10 @@
+# MonoLayout author-code KITTI Raw split
+# sequence [first_frame last_frame], inclusive; see README.md and sources.json.
+2011_09_26_drive_0001_sync 0 107
+2011_09_26_drive_0002_sync 0 76
+2011_09_26_drive_0005_sync 0 153
+2011_09_26_drive_0014_sync 0 313
+2011_09_26_drive_0015_sync 0 296
+2011_09_26_drive_0022_sync 0 799
+2011_09_26_drive_0046_sync 0 124
+2011_09_26_drive_0027_sync 0 187

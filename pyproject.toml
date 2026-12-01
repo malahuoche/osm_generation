@@ -8,13 +8,14 @@ version = "0.2.0"
 description = "Four full-framework camera-conditioned six-layer OSM mapping methods"
 requires-python = ">=3.10,<3.13"
 dependencies = [
-  "torch==2.5.1", "torchvision==0.20.1", "numpy>=1.24,<2",
+  "numpy>=1.24,<2",
   "scipy>=1.10,<2", "Pillow>=10", "PyYAML>=6", "omegaconf==2.3.0",
   "einops>=0.7,<1", "torchmetrics>=1.4,<1.6", "matplotlib>=3.8,<4",
   "opencv-python-headless>=4.8,<4.12", "tqdm>=4.66", "packaging>=23",
 ]
 
 [project.optional-dependencies]
+tested-torch = ["torch==2.5.1", "torchvision==0.20.1"]
 geo = ["pyproj>=3.6,<4", "CairoSVG>=2.7,<3", "pycairo>=1.25", "colour==0.1.5",
        "certifi>=2024.2.2", "svgwrite>=1.4,<2", "shapely>=2.0.3,<2.1", "portolan==1.0.1", "urllib3>=2"]
 nuscenes = ["nuscenes-devkit==1.2.0"]

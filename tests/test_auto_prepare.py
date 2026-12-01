@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 import warnings
 
-from bev_osm.datasets.auto_prepare import resolve_splits, ensure_render_sources, preflight_render_dependencies
+from bev_osm.datasets.auto_prepare import resolve_splits, select_available, ensure_render_sources, preflight_render_dependencies
 
 
 def touch(path):
@@ -14,63 +14,79 @@ def touch(path):
     path.touch()
 
 
-class AutomaticSplitDiscovery(unittest.TestCase):
-    def test_explicit_splits_are_returned_unchanged_without_discovery(self):
+class PublishedSplitSelection(unittest.TestCase):
+    def test_explicit_splits_are_returned_unchanged(self):
         for explicit in ({'train': ['chosen']}, Path('explicit.json'), 'official'):
             self.assertIs(resolve_splits('kitti', '/does/not/exist', explicit), explicit)
 
-    def test_nuscenes_keeps_official_splits(self):
-        self.assertEqual(resolve_splits('nuscenes', '/not/scanned', version='v1.0-trainval'), 'official')
+    def test_defaults_are_published_not_local_train_discovery(self):
+        self.assertEqual(resolve_splits('kitti', '/not/scanned').name, 'monolayout_author')
+        self.assertEqual(resolve_splits('boreas', '/not/scanned').name, 'public_pose_23_4_4')
+        self.assertEqual(resolve_splits('nuscenes', '/not/scanned', version='v1.0-trainval').name, 'mia_roddick')
+        self.assertEqual(resolve_splits('nuscenes', '/not/scanned', version='v1.0-mini').name, 'official_mini')
 
-    def test_kitti_discovers_only_synced_front_images_sorted(self):
+    def test_missing_sequence_fails_before_processing_even_with_local_subset(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            scenes = ['2011_09_26_drive_0013_sync', '2011_09_26_drive_0005_sync']
-            for scene in scenes:
-                touch(root/'2011_09_26'/scene/'image_02/data/0000000000.png')
-            touch(root/'2011_09_26/2011_09_26_drive_0018_sync/image_03/data/0000000000.png')
-            touch(root/'2011_09_26/2011_09_26_drive_0020_extract/image_02/data/0000000000.png')
-            touch(root/'2011_09_30/2011_09_26_drive_0001_sync/image_02/data/0000000000.png')
-            touch(root/'2011_09_26/2011_09_26_drive_0009_sync/oxts/data/0000000000.txt')
-            with self.assertWarnsRegex(UserWarning, 'NO validation or test set'):
-                result = resolve_splits('kitti', root)
-            self.assertEqual(result, {'train': sorted(scenes), 'val': [], 'test': []})
+            root=Path(directory); scene='2011_09_26_drive_0005_sync'
+            touch(root/scene[:10]/scene/'image_02/data/0000000000.png')
+            choices={scene:dict(split='val',region=scene),'2011_09_26_drive_0013_sync':dict(split='train',region='train')}
+            with self.assertRaisesRegex(FileNotFoundError,'allow-partial-split'):
+                select_available('kitti',root,choices)
+            with self.assertWarnsRegex(UserWarning,'partial split'):
+                selected,report=select_available('kitti',root,choices,allow_partial=True)
+            self.assertEqual(set(selected),{scene});self.assertEqual(selected[scene]['split'],'val')
+            self.assertTrue(report['partial']);self.assertEqual(report['expected_sequences'],2)
 
-    def test_boreas_ignores_gps_reference_without_images(self):
+    def test_published_kitti_frame_range_is_checked_not_just_directory(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            reference = 'boreas-2020-11-26-13-58'
-            scene = 'boreas-2021-01-26-11-22'
-            touch(root/reference/'applanix/gps_post_process.csv')
-            touch(root/reference/'calib/P_camera.txt')
-            touch(root/scene/'camera/1611660123456789.png')
-            touch(root/'boreas-2021-02-09-12-55/camera/not-a-png.txt')
+            root=Path(directory);scene='2011_09_26_drive_0005_sync'
+            for number in (0,2,3):touch(root/scene[:10]/scene/f'image_02/data/{number:010d}.png')
+            choices={scene:dict(split='train',region=scene,frame_ranges=[[0,2]])}
+            with self.assertRaisesRegex(FileNotFoundError,'1 selected frames'):
+                select_available('kitti',root,choices)
             with self.assertWarns(UserWarning):
-                result = resolve_splits('boreas', root)
-            self.assertEqual(result, {'train': [scene], 'val': [], 'test': []})
+                _,report=select_available('kitti',root,choices,allow_partial=True)
+            self.assertEqual(report['missing_frames'][scene],1)
 
-    def test_wrong_root_depth_is_never_repaired_silently(self):
+    def test_boreas_timestamps_are_not_continuous_frame_numbers(self):
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            date=root/'2011_09_26'; scene=date/'2011_09_26_drive_0005_sync'
-            touch(scene/'image_02/data/0000000000.png')
-            for wrong in (date, scene, scene/'image_02'):
-                with self.assertRaises((ValueError, FileNotFoundError)):
-                    resolve_splits('kitti', wrong)
-            sequence=root/'boreas-2020-11-26-13-58';touch(sequence/'camera/123.png')
-            with self.assertRaisesRegex(ValueError, 'parent of sequence'):
-                resolve_splits('boreas', sequence)
+            root=Path(directory);scene='boreas-2020-11-26-13-58'
+            touch(root/scene/'camera/1606417097547313.png')
+            choices={scene:dict(split='test',region=scene,frame_ranges=[[1606417097547313,1606417098547313]])}
+            _,report=select_available('boreas',root,choices)
+            self.assertFalse(report['partial'])
 
-    def test_empty_or_missing_roots_fail_without_a_fake_split(self):
+    def test_nuscenes_partial_keeps_only_complete_six_view_samples(self):
+        import json
         with tempfile.TemporaryDirectory() as directory:
-            with self.assertRaisesRegex(FileNotFoundError, 'No kitti sequences'):
-                resolve_splits('kitti', directory)
-        with self.assertRaises(FileNotFoundError):
-            resolve_splits('boreas', '/does/not/exist')
+            root=Path(directory);meta=root/'v1.0-mini';meta.mkdir()
+            tables={'scene':[{'token':'s','name':'scene-0061'}],
+                    'sample':[{'token':token,'scene_token':'s'} for token in ('a','b')],
+                    'sensor':[{'token':'sensor','modality':'camera'}],
+                    'calibrated_sensor':[{'token':'calib','sensor_token':'sensor'}],
+                    'sample_data':[]}
+            for token in ('a','b'):
+                for i in range(6):
+                    path=f'samples/{token}-{i}.jpg'
+                    tables['sample_data'].append(dict(sample_token=token,is_key_frame=True,calibrated_sensor_token='calib',filename=path))
+                    if token=='a' or i<5:touch(root/path)
+            for name,value in tables.items():(meta/f'{name}.json').write_text(json.dumps(value))
+            choices={'scene-0061':dict(split='val',region='')}
+            with self.assertRaises(FileNotFoundError):select_available('nuscenes',root,choices)
+            with self.assertWarns(UserWarning):selected,report=select_available('nuscenes',root,choices,allow_partial=True)
+            self.assertEqual(selected['scene-0061']['sample_tokens'],['a'])
+            self.assertEqual(selected['scene-0061']['split'],'val')
+            self.assertEqual(report['missing_frames'],{'scene-0061':1})
+
+    def test_wrong_root_does_not_climb_to_find_images(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);scene='2011_09_26_drive_0005_sync'
+            touch(root/scene[:10]/scene/'image_02/data/0000000000.png')
+            with self.assertRaises(FileNotFoundError):
+                select_available('kitti',root/scene[:10],{scene:dict(split='train',region=scene)})
 
     def test_unknown_dataset_rejected(self):
-        with self.assertRaises(ValueError):
-            resolve_splits('unknown', '.')
+        with self.assertRaises(ValueError):resolve_splits('unknown','.')
 
 
 class RendererOnlySetup(unittest.TestCase):

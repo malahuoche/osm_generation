@@ -1,0 +1,46 @@
+{
+  "title": "MonoLayout author-code KITTI Raw split",
+  "authority": "author_code_not_matching_paper_counts",
+  "scene_counts": {
+    "train": 30,
+    "val": 8,
+    "test": 0
+  },
+  "frame_counts": {
+    "train": 15167,
+    "val": 2063,
+    "test": 0
+  },
+  "sources": [
+    {
+      "url": "https://github.com/manila95/monolayout/blob/7ddd2064597c8c7b27a9ed79c14192ad17e88d69/splits/raw/train_files.txt",
+      "commit": "7ddd2064597c8c7b27a9ed79c14192ad17e88d69",
+      "sha256": "1b6a5fc7cfe4b40e8cd0edb904124698ee816e86f53382d4a4c03da0067cd4b9"
+    },
+    {
+      "url": "https://github.com/manila95/monolayout/blob/7ddd2064597c8c7b27a9ed79c14192ad17e88d69/splits/raw/val_files.txt",
+      "commit": "7ddd2064597c8c7b27a9ed79c14192ad17e88d69",
+      "sha256": "661c8e237d712bebe63426d7e3925e1cc9ad980b97e76a5abc6289e395133240"
+    },
+    {
+      "url": "https://github.com/manila95/monolayout/blob/7ddd2064597c8c7b27a9ed79c14192ad17e88d69/README.md",
+      "section": "Datasets / splits/raw"
+    },
+    {
+      "url": "https://arxiv.org/html/2002.08394v1#S4.SS1",
+      "section": "4.1"
+    }
+  ],
+  "geographic_claim": "Sequence-disjoint author lists, not independently verified spatial non-overlap.",
+  "task_adaptation": "Original static-layout frame split reused for native six-layer OSM labels; no LiDAR inputs or original layout labels are used.",
+  "source_discrepancy": "Released files contain 15167/2063 frames; paper states 10156/5074. This is explicitly author-code membership, not claimed exact paper membership.",
+  "schema_version": 1,
+  "dataset": "kitti",
+  "protocol": "monolayout_author",
+  "exported_utc": "2026-12-01",
+  "exported_txt_sha256": {
+    "train": "d942b87645cbd0151f010ee73e8a9f38d6f2b194ccd627feabffedff08c190ba",
+    "val": "ede0dcd3421baf859ad1251e3f0efca4d7cf4ecfc1d8c9d1dc315610e9f8e57a",
+    "test": "94dec5d50f046a26444c60f01672de34d9d4baa305ae12e49abb621293631662"
+  }
+}

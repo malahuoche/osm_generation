@@ -1,0 +1,3 @@
+# MIA author-code Roddick nuScenes split
+# sequence [first_frame last_frame], inclusive; see README.md and sources.json.
+# No independent test role is provided by this source protocol.

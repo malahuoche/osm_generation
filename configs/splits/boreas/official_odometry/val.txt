@@ -1,0 +1,3 @@
+# Exact pyboreas odom sequence membership. See sources.json.
+# sequence [first_timestamp_us last_timestamp_us], inclusive.
+# Official source does not provide a validation set; never tune on test.

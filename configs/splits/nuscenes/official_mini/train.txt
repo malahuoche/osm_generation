@@ -1,0 +1,10 @@
+# nuScenes official mini debugging split
+# sequence [first_frame last_frame], inclusive; see README.md and sources.json.
+scene-0061
+scene-0553
+scene-0655
+scene-0757
+scene-0796
+scene-1077
+scene-1094
+scene-1100
